@@ -24,6 +24,8 @@ from inference_perf.config import (
     Config,
     EmbeddingsConfig,
     EmbeddingsEncodingFormat,
+    KServeV2InferConfig,
+    KServeV2InferDatatype,
     VLLMGenerativeScoringConfig,
     ModelServerType,
     RerankConfig,
@@ -437,3 +439,40 @@ def test_vllm_generative_scoring_read_from_cli_argv() -> None:
     assert cfg.api.vllm_generative_scoring is not None
     assert cfg.api.vllm_generative_scoring.label_token_ids == [9454, 2753]
     assert cfg.api.vllm_generative_scoring.item_count == 4
+
+
+# kserve_v2_infer with streaming, or with a response_format -> rejected: the infer route has neither.
+@pytest.mark.parametrize(
+    "field, value",
+    [("streaming", True), ("response_format", ResponseFormat(type=ResponseFormatType.JSON_OBJECT))],
+)
+def test_kserve_v2_infer_rejects_unsupported_fields(field: str, value: object) -> None:
+    with pytest.raises(ValidationError, match=f"{field} is not supported for the kserve_v2_infer API"):
+        APIConfig.model_validate({"type": "kserve_v2_infer", field: value})
+
+
+# kserve_v2_infer options with api.type completion -> rejected.
+def test_kserve_v2_infer_options_only_with_their_type() -> None:
+    with pytest.raises(ValidationError, match="kserve_v2_infer options are only valid when type is 'kserve_v2_infer'"):
+        APIConfig(type=APIType.Completion, kserve_v2_infer=KServeV2InferConfig())
+
+
+# An empty tensor name, or a datatype that does not hold bytes -> rejected.
+@pytest.mark.parametrize("options", [{"input_name": ""}, {"output_name": ""}, {"datatype": "FP32"}])
+def test_kserve_v2_infer_options_are_validated(options: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        KServeV2InferConfig.model_validate(options)
+
+
+# argv --api.type kserve_v2_infer --api.kserve_v2_infer.datatype UINT8 -> that option set, the other two at their defaults.
+def test_kserve_v2_infer_read_from_cli_argv() -> None:
+    parser = ArgumentParser()
+    base_args = add_global_args(parser)
+    add_pydantic_args(parser, Config)
+    args = parser.parse_args(["--api.type", "kserve_v2_infer", "--api.kserve_v2_infer.datatype", "UINT8"])
+    cfg = read_config(args.config_file, unflatten_dict({k: v for k, v in vars(args).items() if k not in base_args}))
+
+    assert cfg.api.type == APIType.KServeV2Infer
+    assert cfg.api.kserve_v2_infer == KServeV2InferConfig(
+        input_name="input", output_name="output", datatype=KServeV2InferDatatype.UINT8
+    )

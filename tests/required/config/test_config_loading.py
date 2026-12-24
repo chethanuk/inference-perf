@@ -379,6 +379,34 @@ def test_tgi_generate_accepted_without_lora_traffic_split() -> None:
     assert config.load.lora_traffic_split is None
 
 
+# api.type kserve_v2_infer with a LoRA traffic split -> rejected: the infer route would serve the base model.
+def test_kserve_v2_infer_rejects_lora_traffic_split() -> None:
+    with pytest.raises(ValueError, match="lora_traffic_split is not supported with api.type 'kserve_v2_infer'"):
+        Config.model_validate({"api": {"type": "kserve_v2_infer"}, "load": _LORA_SPLIT})
+
+
+# server.model_name "", "." or ".." with api.type kserve_v2_infer -> rejected: none of them is a usable path segment.
+@pytest.mark.parametrize("name", ["", ".", ".."])
+def test_kserve_v2_infer_rejects_model_names_the_path_drops(name: str) -> None:
+    with pytest.raises(ValueError, match="cannot be used in the path of api.type 'kserve_v2_infer'"):
+        Config.model_validate(
+            {"api": {"type": "kserve_v2_infer"}, "server": {"type": "tgi", "base_url": "http://t", "model_name": name}}
+        )
+
+
+# A slashed, a dotted and no model name (read from the server later) with kserve_v2_infer, and "." with another type
+# -> accepted.
+@pytest.mark.parametrize(
+    "api_type, name", [("kserve_v2_infer", "org/m"), ("kserve_v2_infer", "m.1"), ("kserve_v2_infer", None), ("chat", ".")]
+)
+def test_other_model_names_are_accepted(api_type: str, name: str | None) -> None:
+    config = Config.model_validate(
+        {"api": {"type": api_type}, "server": {"type": "tgi", "base_url": "http://t", "model_name": name}}
+    )
+    assert config.server is not None
+    assert config.server.model_name == name
+
+
 # --- batch load type -----------------------------------------------------
 
 # One batch stage of one job of 2 records.

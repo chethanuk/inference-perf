@@ -23,6 +23,7 @@ from inference_perf.apis import (
     ChatCompletionAPIData,
     ChatMessage,
     CompletionAPIData,
+    KServeV2InferAPIData,
     TGIGenerateAPIData,
     VLLMGenerateAPIData,
     VLLMGenerativeScoringAPIData,
@@ -350,3 +351,16 @@ async def test_tgi_generate_request_runs_on_the_mock_client() -> None:
     metric = collector.record_metric.call_args[0][0]
     assert metric.error is None
     assert json.loads(metric.request_data)["inputs"] == "hi"
+
+
+# A kserve_v2_infer request on the mock client -> recorded without an error, with the cap it asked for.
+@pytest.mark.asyncio
+async def test_kserve_v2_infer_request_runs_on_the_mock_client() -> None:
+    collector = MagicMock()
+    client = MockModelServerClient(collector, APIConfig(type=APIType.KServeV2Infer), mock_latency=0)
+
+    await client.process_request(KServeV2InferAPIData(prompt="hi", max_tokens=4), stage_id=0, scheduled_time=0.0)
+
+    metric = collector.record_metric.call_args[0][0]
+    assert metric.error is None
+    assert json.loads(metric.request_data)["parameters"] == {"max_new_tokens": 4}

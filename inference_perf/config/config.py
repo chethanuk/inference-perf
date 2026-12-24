@@ -19,7 +19,7 @@ import yaml
 from inference_perf.config.common import StrictBaseModel
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from inference_perf.config.apis import APIConfig, APIType
+from inference_perf.config.apis import APIConfig, APIType, check_kserve_v2_infer_model_name
 from inference_perf.config.circuit_breaker import CircuitBreakerConfig
 from inference_perf.config.client.filestorage import StorageConfig
 from inference_perf.config.client.modelserver import ModelServerClientConfig, ModelServerType
@@ -290,6 +290,23 @@ class Config(StrictBaseModel):
         """
         if self.api.type == APIType.TGIGenerate and self.load.lora_traffic_split:
             raise ValueError("load.lora_traffic_split is not supported with api.type 'tgi_generate'")
+        return self
+
+    @model_validator(mode="after")
+    def validate_kserve_v2_infer_lora(self) -> "Config":
+        """Reject a LoRA traffic split on the KServe v2 infer route, which would send every request to the base model.
+
+        The split sets the model name in the path, and TGI does not read it.
+        """
+        if self.api.type == APIType.KServeV2Infer and self.load.lora_traffic_split:
+            raise ValueError("load.lora_traffic_split is not supported with api.type 'kserve_v2_infer'")
+        return self
+
+    @model_validator(mode="after")
+    def validate_kserve_v2_infer_model_name(self) -> "Config":
+        """Check the configured model name; the client checks one it reads from the server."""
+        if self.api.type == APIType.KServeV2Infer and self.server and self.server.model_name is not None:
+            check_kserve_v2_infer_model_name(self.server.model_name)
         return self
 
     @model_validator(mode="after")

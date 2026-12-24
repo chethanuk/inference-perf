@@ -17,10 +17,13 @@ from inference_perf.config.apis.config import (
     AsyncPollingConfig,
     EmbeddingsConfig,
     EmbeddingsEncodingFormat,
+    KServeV2InferConfig,
+    KServeV2InferDatatype,
     VLLMGenerativeScoringConfig,
     RerankConfig,
     ResponseFormat,
     ResponseFormatType,
+    check_kserve_v2_infer_model_name,
 )
 
 __all__ = [
@@ -29,8 +32,11 @@ __all__ = [
     "AsyncPollingConfig",
     "EmbeddingsConfig",
     "EmbeddingsEncodingFormat",
+    "KServeV2InferConfig",
+    "KServeV2InferDatatype",
     "VLLMGenerativeScoringConfig",
     "RerankConfig",
     "ResponseFormat",
     "ResponseFormatType",
+    "check_kserve_v2_infer_model_name",
 ]
