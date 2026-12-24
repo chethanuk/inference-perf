@@ -22,13 +22,14 @@ Layout follows the modality-primary / provenance-secondary scheme:
   supplied bytes; not yet wired into the materializer.
 - :class:`RemoteAudioSpec` (``remote.py``) — stub for URL-referenced media
   fetched server-side; not yet wired into the materializer.
-- :class:`LocalFileAudioSpec` (``local.py``) — stub for on-disk file paths
-  read at materialization time; not yet wired into the materializer.
+- :class:`LocalFileAudioSpec` (``local.py``) — on-disk WAV file read at
+  materialization time.
 
 All four concrete variants carry a ``kind`` literal discriminator and are
 unioned into :data:`AudioSpecUnion` so :class:`MultimodalSpec.audios` can hold
-any of them. Only :class:`SyntheticAudioSpec` is materializer-wired today;
-the others are typed stubs awaiting their materializer branches.
+any of them. :class:`SyntheticAudioSpec` and :class:`LocalFileAudioSpec` are
+materializer-wired today; the others are typed stubs awaiting their
+materializer branches.
 """
 
 from typing import Annotated, Union

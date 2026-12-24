@@ -13,14 +13,10 @@
 # limitations under the License.
 """Local-file audio spec — bytes read from disk at materialization time.
 
-Stub: in :data:`AudioSpecUnion` (construction works) but not yet wired into
-the chat.py materializer — passing one through ``to_request_body`` raises
-``TypeError`` until that branch lands. The materializer will open ``path``,
-base64-wrap the contents, and emit an
-``input_audio`` block — same wire shape as :class:`PreEncodedAudioSpec`, just
-with deferred disk reads. Realized ``bytes`` reflects the file size. A
-wire-format selector (WAV / MP3 / ...) will be added alongside the
-materializer wire-up.
+``materialize_audio`` reads ``path`` and sends the bytes unchanged, as an
+``input_audio`` chat block or as the ``/v1/audio/*`` multipart file. Only WAV
+files are accepted; there is no wire-format selector (MP3 / ...) yet. Realized
+``bytes`` reflects the file size.
 """
 
 from typing import Literal

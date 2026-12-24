@@ -13,9 +13,11 @@
 # limitations under the License.
 """Unit tests for the audio transcription and translation API classes."""
 
+import base64
 import io
 import json
 import wave
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -24,6 +26,8 @@ from pydantic import ValidationError
 from inference_perf.apis import (
     AudioTranscriptionAPIData,
     AudioTranslationAPIData,
+    ChatCompletionAPIData,
+    ChatMessage,
     MultipartFile,
     RequestLifecycleMetric,
     UnaryResponseMetrics,
@@ -31,7 +35,14 @@ from inference_perf.apis import (
 from inference_perf.apis.response_errors import InBandError
 from inference_perf.config import APIConfig, APIType
 from inference_perf.mediagen.audio import materialize_audio
-from inference_perf.payloads import LocalFileAudioSpec, SyntheticAudioSpec
+from inference_perf.payloads import (
+    AudioSpecUnion,
+    LocalFileAudioSpec,
+    MultimodalSpec,
+    PreEncodedAudioSpec,
+    RemoteAudioSpec,
+    SyntheticAudioSpec,
+)
 from inference_perf.reportgen.base import compute_request_latency_metrics, summarize_requests
 
 _TRANSCRIPTION_CONFIG = APIConfig(type=APIType.AudioTranscription)
@@ -43,6 +54,16 @@ def _make_tokenizer() -> MagicMock:
     tok = MagicMock()
     tok.count_tokens = lambda text, **kw: len(text.split()) if text else 0
     return tok
+
+
+# Writes a 0.25 s 16 kHz mono WAV of nonzero samples, so its bytes cannot match a synthesized silent clip.
+def _write_speech_wav(path: Path) -> Path:
+    with wave.open(str(path), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(16000)
+        writer.writeframes(b"\x34\x12" * 4000)
+    return path
 
 
 # Returns a mock ClientResponse whose json() yields body.
@@ -97,10 +118,72 @@ def test_audio_to_multipart_files_emits_valid_wav_and_metrics() -> None:
     assert data.realized_audio.instances[0].bytes == len(part.content)
 
 
-# materialize_audio raises TypeError for AudioSpec subclasses that are not yet wired (e.g. LocalFileAudioSpec).
-def test_materialize_audio_rejects_unwired_spec() -> None:
-    with pytest.raises(TypeError, match="Unwired AudioSpec subclass: LocalFileAudioSpec"):
-        materialize_audio(LocalFileAudioSpec(path="/tmp/sample.wav", duration=1.0, insertion_point=0.0))
+# materialize_audio raises TypeError for the AudioSpec subclasses that are not yet wired: pre-encoded and remote audio.
+@pytest.mark.parametrize(
+    "spec",
+    [
+        PreEncodedAudioSpec(audio_bytes=b"RIFF", duration=1.0, insertion_point=0.0),
+        RemoteAudioSpec(url="http://127.0.0.1/a.wav", duration=1.0, insertion_point=0.0),
+    ],
+    ids=["pre_encoded", "remote"],
+)
+def test_materialize_audio_rejects_unwired_spec(spec: AudioSpecUnion) -> None:
+    with pytest.raises(TypeError, match=f"Unwired AudioSpec subclass: {type(spec).__name__}"):
+        materialize_audio(spec)
+
+
+# Files that are not WAV: an MP3 header, an empty file, a RIFF file holding AVI and a WAVE tag without RIFF. Expects a
+# ValueError that names the file, so mislabelled audio never reaches the server.
+@pytest.mark.parametrize(
+    "content",
+    [b"ID3\x04" + b"\x00" * 40, b"", b"RIFF\x24\x00\x00\x00AVI ", b"RIFX\x24\x00\x00\x00WAVE"],
+    ids=["mp3", "empty", "riff_avi", "wave_without_riff"],
+)
+def test_local_file_that_is_not_wav_is_rejected_by_name(content: bytes, tmp_path: Path) -> None:
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(content)
+
+    with pytest.raises(ValueError, match="not a WAV file: .*clip\\.wav"):
+        materialize_audio(LocalFileAudioSpec(path=str(clip), duration=1.0, insertion_point=0.0))
+
+
+# A local path with no file behind it. Expects FileNotFoundError that names the path.
+def test_missing_local_audio_file_is_reported_by_name(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="absent\\.wav"):
+        materialize_audio(LocalFileAudioSpec(path=str(tmp_path / "absent.wav"), duration=1.0, insertion_point=0.0))
+
+
+# A 0.25 s WAV with audible samples on disk, sent through both audio endpoints. Expects the uploaded part to carry the
+# file's exact bytes and the realized metrics to report the file size and declared duration.
+@pytest.mark.parametrize("api_data", [AudioTranscriptionAPIData, AudioTranslationAPIData])
+def test_local_wav_bytes_reach_the_multipart_request(
+    api_data: type[AudioTranscriptionAPIData] | type[AudioTranslationAPIData], tmp_path: Path
+) -> None:
+    clip = _write_speech_wav(tmp_path / "speech.wav")
+    data = api_data(audio=LocalFileAudioSpec(path=str(clip), duration=0.25, insertion_point=0.0))
+
+    (part,) = data.to_multipart_files()
+
+    assert part.content == clip.read_bytes()
+    assert part.content_type == "audio/wav"
+    assert data.realized_audio is not None
+    assert data.realized_audio.instances[0].bytes == clip.stat().st_size
+    assert data.realized_audio.instances[0].seconds == 0.25
+
+
+# The same WAV attached to a chat message. Expects one input_audio block whose base64 data decodes to the file's bytes.
+async def test_local_wav_bytes_reach_the_chat_request(tmp_path: Path) -> None:
+    clip = _write_speech_wav(tmp_path / "speech.wav")
+    audio = LocalFileAudioSpec(path=str(clip), duration=0.25, insertion_point=0.0)
+    data = ChatCompletionAPIData(
+        messages=[ChatMessage(role="user", content="transcribe")], multimodal_spec=MultimodalSpec(audios=[audio])
+    )
+
+    body = await data.to_request_body("m", 16, True, False)
+
+    (block,) = [b for b in body["messages"][0]["content"] if b["type"] == "input_audio"]
+    assert base64.b64decode(block["input_audio"]["data"]) == clip.read_bytes()
+    assert block["input_audio"]["format"] == "wav"
 
 
 # A standard {"text": "hello world"} response with no usage counts output tokens client-side and sets input_tokens=0.

@@ -40,7 +40,7 @@ image/
 audio/
   spec/            AudioSpec, + SyntheticAudioSpec,
                    PreEncodedAudioSpec (stub), RemoteAudioSpec (stub),
-                   LocalFileAudioSpec (stub)
+                   LocalFileAudioSpec (WAV)
   metrics.py       Audio, Audios
 video/
   spec/            VideoSpec + VideoRepresentation,
@@ -77,9 +77,10 @@ Each modality's `spec/` subpackage is further factored
   wire shape as pre-encoded; deferred read.
 
 Only synthetic specs are wired into the materializer today (plus
-`PreEncodedFramesVideoSpec` for the ShareGPT4Video loader). Remote and local
-specs are typed stubs awaiting their materializer branches; their files exist
-so future wire-up doesn't require restructuring.
+`PreEncodedFramesVideoSpec` for the ShareGPT4Video loader and
+`LocalFileAudioSpec` for WAV files). The other remote and local specs are typed
+stubs awaiting their materializer branches; their files exist so future wire-up
+doesn't require restructuring.
 
 ### Where wire-format choices live
 
