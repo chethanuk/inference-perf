@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""In-process stand-in for TGI's native /generate and /generate_stream routes (#996).
+"""In-process stand-in for TGI's native /generate, /generate_stream and /vertex routes (#996, #969).
 
 llm-d-inference-sim does not serve these routes, so the e2e tier points
 inference-perf at this instead. Responses take the shapes TGI's router writes
@@ -19,7 +19,9 @@ inference-perf at this instead. Responses take the shapes TGI's router writes
 token, framed ``data: `` as axum 0.7 writes it, with ``generated_text`` and
 ``details`` (including ``input_length``) on the last event and no [DONE];
 /generate returns ``generated_text`` and ``details`` and the prompt count in
-the ``x-prompt-tokens`` header. Every request gets the same scripted tokens,
+the ``x-prompt-tokens`` header. /vertex (router/src/vertex.rs) takes an
+``instances`` list and returns only the texts, as ``predictions``; an empty list
+is a 422. Every request gets the same scripted tokens,
 stopped at ``length``, and the server records when each request arrived and
 when each event was sent.
 
@@ -50,7 +52,7 @@ class ServedGenerate:
 
 
 class FakeTGIServer:
-    """Serves POST /generate and /generate_stream, and GET /v1/models and
+    """Serves POST /generate, /generate_stream and /vertex, and GET /v1/models and
     /health. Use as an async context manager; ``base_url`` is the server root."""
 
     def __init__(self, tokens: List[str], *, delay: float = 0.0, prompt_tokens: int = 4) -> None:
@@ -109,12 +111,22 @@ class FakeTGIServer:
         await response.write_eof()
         return response
 
+    async def _vertex(self, request: web.Request) -> web.Response:
+        served = ServedGenerate(route="/vertex", body=await request.json(), arrival_time=time.perf_counter())
+        self.served.append(served)
+        instances = served.body.get("instances")
+        if not isinstance(instances, list) or not instances:
+            return web.json_response({"error": "Empty instances", "error_type": "validation"}, status=422)
+        await asyncio.sleep(self.delay * len(self.tokens))
+        return web.json_response({"predictions": ["".join(self.tokens) for _ in instances]})
+
     async def __aenter__(self) -> "FakeTGIServer":
         app = web.Application()
         app.router.add_get("/v1/models", self._models)
         app.router.add_get("/health", self._health)
         app.router.add_post("/generate", self._generate)
         app.router.add_post("/generate_stream", self._generate_stream)
+        app.router.add_post("/vertex", self._vertex)
         self._runner = web.AppRunner(app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)

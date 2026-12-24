@@ -379,6 +379,38 @@ def test_tgi_generate_accepted_without_lora_traffic_split() -> None:
     assert config.load.lora_traffic_split is None
 
 
+# api.type vertex with a generate instance, by default or by name, and a LoRA traffic split -> rejected: TGI
+# drops the adapter of a generate instance.
+@pytest.mark.parametrize("options", [{}, {"vertex": {"instance": "generate"}}])
+def test_vertex_generate_rejects_lora_traffic_split(options: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="lora_traffic_split is not supported with api.type 'vertex' and a generate instance"):
+        Config.model_validate({"api": {"type": "vertex", **options}, "load": _LORA_SPLIT})
+
+
+# api.type vertex with a chat instance and the same split -> accepted: TGI reads the adapter from `model`.
+def test_vertex_chat_accepts_lora_traffic_split() -> None:
+    config = Config.model_validate({"api": {"type": "vertex", "vertex": {"instance": "chat"}}, "load": _LORA_SPLIT})
+    assert config.load.lora_traffic_split is not None
+
+
+# api.type vertex with no split -> accepted.
+def test_vertex_accepted_without_lora_traffic_split() -> None:
+    config = Config.model_validate({"api": {"type": "vertex"}})
+    assert config.load.lora_traffic_split is None
+
+
+# Every api type except vertex, sglang_generate and tgi_generate (each has its own test) with the same split ->
+# accepted. vllm_generative_scoring needs its label ids.
+@pytest.mark.parametrize(
+    "api_type", [t for t in APIType if t.value not in ("vertex", "sglang_generate", "tgi_generate")], ids=lambda t: t.value
+)
+def test_lora_traffic_split_accepted_for_the_other_api_types(api_type: APIType) -> None:
+    api: dict[str, object] = {"type": api_type.value}
+    if api_type == APIType.VLLMGenerativeScoring:
+        api["vllm_generative_scoring"] = {"label_token_ids": [1]}
+    assert Config.model_validate({"api": api, "load": _LORA_SPLIT}).load.lora_traffic_split is not None
+
+
 # --- batch load type -----------------------------------------------------
 
 # One batch stage of one job of 2 records.

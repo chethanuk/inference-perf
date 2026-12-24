@@ -69,9 +69,14 @@ class TGImodelServerClient(openAIModelServerClient):
                 "server.ignore_eos is set, but TGI's /generate has no option to generate past the end-of-sequence token: "
                 "a response can stop before its max tokens (parameters.max_new_tokens)"
             )
+        if ignore_eos and api_config.type == APIType.Vertex:
+            logger.warning(
+                "server.ignore_eos is set, but TGI's /vertex has no option to generate past the end-of-sequence token: "
+                "a response can stop before its max tokens"
+            )
 
     def get_supported_apis(self) -> List[APIType]:
-        return [APIType.Completion, APIType.Chat, APIType.TGIGenerate]
+        return [APIType.Completion, APIType.Chat, APIType.TGIGenerate, APIType.Vertex]
 
     def get_prometheus_metric_metadata(self) -> OpenAIMetrics:
         return OpenAIMetrics(

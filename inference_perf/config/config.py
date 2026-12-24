@@ -20,6 +20,7 @@ from inference_perf.config.common import StrictBaseModel
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inference_perf.config.apis import APIConfig, APIType
+from inference_perf.config.apis.config import VertexConfig, VertexInstance
 from inference_perf.config.circuit_breaker import CircuitBreakerConfig
 from inference_perf.config.client.filestorage import StorageConfig
 from inference_perf.config.client.modelserver import ModelServerClientConfig, ModelServerType
@@ -290,6 +291,20 @@ class Config(StrictBaseModel):
         """
         if self.api.type == APIType.TGIGenerate and self.load.lora_traffic_split:
             raise ValueError("load.lora_traffic_split is not supported with api.type 'tgi_generate'")
+        return self
+
+    @model_validator(mode="after")
+    def validate_vertex_lora(self) -> "Config":
+        """Reject a LoRA traffic split on /vertex with a generate instance, which would only reach the base model.
+
+        TGI picks the adapter of a chat instance from its model field, and drops the adapter of a generate instance.
+        """
+        if (
+            self.api.type == APIType.Vertex
+            and (self.api.vertex or VertexConfig()).instance == VertexInstance.GENERATE
+            and self.load.lora_traffic_split
+        ):
+            raise ValueError("load.lora_traffic_split is not supported with api.type 'vertex' and a generate instance")
         return self
 
     @model_validator(mode="after")
