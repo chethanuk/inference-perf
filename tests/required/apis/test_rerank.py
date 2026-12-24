@@ -97,6 +97,29 @@ async def test_rerank_request_body_uses_configured_field_names_and_top_n() -> No
     }
 
 
+# text_objects=True, query "what is a cat", two passages -> each string is sent as {"text": <string>}.
+@pytest.mark.asyncio
+async def test_rerank_request_body_wraps_query_and_documents_in_text_objects() -> None:
+    options = RerankConfig(route="/v1/ranking", documents_field="passages", text_objects=True)
+    data = RerankAPIData.from_query_and_documents("what is a cat", ["a cat is a mammal", "dogs bark"], options)
+    assert await data.to_request_body("test-model", 100, False, False) == {
+        "model": "test-model",
+        "query": {"text": "what is a cat"},
+        "passages": [{"text": "a cat is a mammal"}, {"text": "dogs bark"}],
+    }
+
+
+# Reply with "rankings" instead of "results" and usage.prompt_tokens=12 -> accepted, input_tokens 12.
+@pytest.mark.asyncio
+async def test_rerank_process_response_accepts_rankings_reply() -> None:
+    data = RerankAPIData(query="q", documents=["doc a"])
+    response = _make_response({"rankings": [{"index": 0, "logit": 1.5}], "usage": {"prompt_tokens": 12, "total_tokens": 12}})
+
+    info = await data.process_response(response, _CONFIG, _make_tokenizer())
+
+    assert info.request_metrics.text.input_tokens == 12
+
+
 @pytest.mark.asyncio
 async def test_rerank_process_response_prefers_server_prompt_tokens() -> None:
     data = RerankAPIData(query="q", documents=["doc a", "doc b"])

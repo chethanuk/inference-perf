@@ -95,6 +95,10 @@ class RerankConfig(StrictBaseModel):
     documents_field: str = Field(
         default="documents", description="Request field name carrying the list of candidate documents."
     )
+    text_objects: bool = Field(
+        default=False,
+        description='Send the query and each document as a {"text": ...} object instead of a bare string.',
+    )
     top_n: Optional[int] = Field(
         default=None,
         ge=0,

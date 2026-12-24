@@ -72,6 +72,7 @@ api:
     route: /v1/rerank          # Optional; vLLM also serves /rerank and /v2/rerank
     query_field: query         # Optional request field name for the query
     documents_field: documents # Optional request field name for the documents list
+    text_objects: false        # Optional; send the query and each document as {"text": ...} (default: false)
     top_n: 5                   # Optional; ask the server to return only the top N results
 ```
 

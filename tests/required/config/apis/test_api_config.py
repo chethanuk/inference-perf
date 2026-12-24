@@ -221,6 +221,14 @@ def test_rerank_config_read_from_cli() -> None:
     assert config.api.rerank == RerankConfig(document_count=32, route="/rerank", top_n=5)
 
 
+# No option -> False (bare strings); CLI override api.rerank.text_objects=true -> True.
+def test_rerank_config_text_objects_is_opt_in() -> None:
+    assert RerankConfig().text_objects is False
+    config = read_config(cli_overrides={"api": {"type": "rerank", "rerank": {"text_objects": True}}})
+    assert config.api.rerank is not None
+    assert config.api.rerank.text_objects is True
+
+
 def test_rerank_config_accepts_top_n_zero() -> None:
     # vLLM's rerank schema uses top_n=0 to mean "return all results".
     cfg = RerankConfig(top_n=0)
