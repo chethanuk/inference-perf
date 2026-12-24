@@ -39,6 +39,7 @@ from inference_perf.apis import (
 )
 from inference_perf.apis.anthropic_messages import anthropic_prompt_tokens
 from inference_perf.apis.chat import reasoning_field
+from inference_perf.apis.cohere_chat import cohere_delta_reasoning, cohere_delta_text
 from inference_perf.apis.ollama import output_text as ollama_output_text, reasoning_text as ollama_reasoning_text
 from inference_perf.apis.response_errors import InBandError
 from inference_perf.payloads import Audios, Images, Videos
@@ -717,7 +718,8 @@ def summarize_prometheus_metrics(metrics: ModelServerMetrics) -> ResponsesSummar
 def _chunk_content(data: Any) -> Optional[str]:
     """Content text from a parsed stream chunk.
 
-    Chat/completions choices, a Responses text delta, an Anthropic text delta, a bare text chunk or an Ollama line.
+    Chat/completions choices, a Responses text delta, a Cohere content delta, an Anthropic text delta, a bare text
+    chunk or an Ollama line.
     """
     if choices := data.get("choices"):
         delta = choices[0]
@@ -728,6 +730,8 @@ def _chunk_content(data: Any) -> Optional[str]:
         # The Responses event's delta is the new text itself, not an object.
         if isinstance(text := data.get("delta"), str) and text:
             return text
+    elif data.get("type") == "content-delta":
+        return cohere_delta_text(data)
     elif delta := data.get("delta"):
         if isinstance(delta, dict) and (text := delta.get("text")):
             return str(text)
@@ -754,7 +758,8 @@ def _extract_chunk_text(chunk_str: str) -> Optional[str]:
 def _extract_chunk_reasoning(data: dict[str, Any]) -> Optional[str]:
     """Reasoning text from a parsed stream chunk.
 
-    OpenAI-style delta fields, a Responses reasoning delta, an Anthropic thinking event or an Ollama line.
+    OpenAI-style delta fields, a Responses reasoning delta, a Cohere thinking or tool plan delta, an Anthropic
+    thinking event or an Ollama line.
     """
     if choices := data.get("choices"):
         delta = choices[0].get("delta") or {}
@@ -763,6 +768,8 @@ def _extract_chunk_reasoning(data: dict[str, Any]) -> Optional[str]:
     if event_type == "response.reasoning_text.delta":
         reasoning = data.get("delta")
         return reasoning if isinstance(reasoning, str) and reasoning else None
+    if event_type in ("content-delta", "tool-plan-delta"):
+        return cohere_delta_reasoning(data)
     if event_type == "content_block_delta":
         delta = data.get("delta") or {}
         if isinstance(delta, dict) and delta.get("type") == "thinking_delta" and (thinking := delta.get("thinking")):

@@ -20,6 +20,7 @@ from inference_perf.apis import (
     AudioTranslationAPIData,
     ChatCompletionAPIData,
     ChatMessage,
+    CohereChatAPIData,
     CompletionAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
@@ -46,6 +47,7 @@ class MockDataGenerator(DataGenerator):
             APIType.Chat,
             APIType.AnthropicMessages,
             APIType.Responses,
+            APIType.CohereChat,
             APIType.Embeddings,
             APIType.Rerank,
             APIType.SGLangGenerate,
@@ -76,6 +78,10 @@ class MockDataGenerator(DataGenerator):
             while True:
                 i += 1
                 yield ResponsesAPIData(messages=[ChatMessage(role="user", content=f"mock prompt {i}")])
+        elif self.api_config.type == APIType.CohereChat:
+            while True:
+                i += 1
+                yield CohereChatAPIData(messages=[ChatMessage(role="user", content=f"mock prompt {i}")])
         elif self.api_config.type == APIType.Embeddings:
             options = self.api_config.embeddings
             batch_size = options.batch_size if options else 1

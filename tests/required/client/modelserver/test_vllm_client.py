@@ -197,6 +197,7 @@ BACKEND = Backend(
         APIType.Chat,
         APIType.AnthropicMessages,
         APIType.Responses,
+        APIType.CohereChat,
         APIType.Embeddings,
         APIType.Rerank,
         APIType.AudioTranscription,

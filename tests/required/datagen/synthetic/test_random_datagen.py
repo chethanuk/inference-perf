@@ -22,6 +22,7 @@ from inference_perf.apis import (
     ChatCompletionAPIData,
     CompletionAPIData,
     LazyLoadInferenceAPIData,
+    CohereChatAPIData,
     ResponsesAPIData,
     VLLMGenerateAPIData,
 )
@@ -475,3 +476,39 @@ def test_random_datagen_use_chat_template_rejects_responses_api() -> None:
 
     with pytest.raises(ValueError, match="cannot be combined with api.type: responses"):
         RandomDataGenerator(api_config, data_config, ChatTemplateDummyCustomTokenizer())
+
+
+# api.type cohere_chat with five random prompts -> /cohere/v2/chat requests with one user message each, of the
+# sampled input length, and the sampled output length as max_tokens.
+async def test_random_datagen_cohere_chat_yields_cohere_chat_data() -> None:
+    data_config = DataConfig(
+        type=DataGenType.Random,
+        input_distribution=Distribution(min=10, max=20, mean=15, std_dev=2, total_count=5),
+        output_distribution=Distribution(min=5, max=10, mean=7, std_dev=1, total_count=5),
+    )
+    tokenizer = DummyCustomTokenizer()
+    generator = RandomDataGenerator(APIConfig(type=APIType.CohereChat), data_config, tokenizer)
+
+    for i, lazy_data in enumerate(islice(generator.get_data(), 5)):
+        assert isinstance(lazy_data, LazyLoadInferenceAPIData)
+        data = generator.load_lazy_data(lazy_data)
+
+        assert isinstance(data, CohereChatAPIData)
+        assert isinstance(data.messages[0].content, str)
+        assert tokenizer.count_tokens(data.messages[0].content) == generator.input_lengths[i]
+        body = await data.to_request_body(effective_model_name="m", max_tokens=999, ignore_eos=False, streaming=True)
+        assert body["max_tokens"] == generator.output_lengths[i]
+
+
+# api.type cohere_chat plus data.use_chat_template=true -> construction fails, as for chat: the server applies its
+# chat template to the messages.
+def test_random_datagen_use_chat_template_rejects_cohere_chat_api() -> None:
+    data_config = DataConfig(
+        type=DataGenType.Random,
+        use_chat_template=True,
+        input_distribution=Distribution(min=10, max=20, mean=15, std_dev=2, total_count=5),
+        output_distribution=Distribution(min=5, max=10, mean=7, std_dev=1, total_count=5),
+    )
+
+    with pytest.raises(ValueError, match="cannot be combined with api.type: cohere_chat"):
+        RandomDataGenerator(APIConfig(type=APIType.CohereChat), data_config, ChatTemplateDummyCustomTokenizer())

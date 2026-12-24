@@ -621,8 +621,8 @@ class openAIModelServerClientSession(ModelServerClientSession):
                             otel_response_info["output_message"] = json.dumps(output_message)
                         if response_json.get("stop_reason"):
                             otel_response_info["finish_reason"] = response_json["stop_reason"]
-                elif self.client.api_config.type == APIType.Responses:
-                    # Responses bodies and events carry no chat choices; process_response kept the text.
+                elif self.client.api_config.type in (APIType.Responses, APIType.CohereChat):
+                    # Responses and Cohere bodies and events carry no chat choices; process_response kept the text.
                     if info is not None and isinstance(info.extra_info.get("output_text"), str):
                         otel_response_info["output_text"] = info.extra_info["output_text"]
                 elif self.client.api_config.streaming and response_content:
@@ -790,6 +790,8 @@ class openAIModelServerClientSession(ModelServerClientSession):
             operation_name = "messages"
         elif self.client.api_config.type == APIType.Responses:
             operation_name = "responses"
+        elif self.client.api_config.type == APIType.CohereChat:
+            operation_name = "cohere.chat"
         elif self.client.api_config.type == APIType.Embeddings:
             operation_name = "embeddings"
         elif self.client.api_config.type == APIType.Rerank:

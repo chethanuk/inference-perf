@@ -22,6 +22,7 @@ from inference_perf.apis import (
     OllamaGenerateAPIData,
     PoolingAPIData,
     RerankAPIData,
+    CohereChatAPIData,
     ResponsesAPIData,
     SGLangGenerateAPIData,
     TGIGenerateAPIData,
@@ -186,3 +187,13 @@ def test_mock_datagen_audio_translation() -> None:
     assert isinstance(data, AudioTranslationAPIData)
     assert isinstance(data.audio, SyntheticAudioSpec)
     assert data.audio.duration == 1.0
+
+
+# api.type cohere_chat -> the first request is a Cohere chat request with one user message, "mock prompt 1".
+def test_mock_datagen_cohere_chat() -> None:
+    generator = MockDataGenerator(APIConfig(type=APIType.CohereChat), DataConfig(type=DataGenType.Mock), None)
+
+    data = next(generator.get_data())
+
+    assert isinstance(data, CohereChatAPIData)
+    assert [(m.role, m.content) for m in data.messages] == [("user", "mock prompt 1")]

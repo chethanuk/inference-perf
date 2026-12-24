@@ -18,6 +18,7 @@ from inference_perf.apis import (
     AnthropicMessagesAPIData,
     ChatCompletionAPIData,
     ChatMessage,
+    CohereChatAPIData,
     CompletionAPIData,
     InferenceAPIData,
     ResponsesAPIData,
@@ -129,7 +130,7 @@ class HFShareGPTDataGenerator(DataGenerator):
             self._dataset_ready = True
 
     def get_supported_apis(self) -> List[APIType]:
-        return [APIType.Chat, APIType.Completion, APIType.AnthropicMessages, APIType.Responses]
+        return [APIType.Chat, APIType.Completion, APIType.AnthropicMessages, APIType.Responses, APIType.CohereChat]
 
     def get_data(self) -> Generator[InferenceAPIData, None, None]:
         self._ensure_dataset_loaded()
@@ -144,6 +145,9 @@ class HFShareGPTDataGenerator(DataGenerator):
             return
         if self.api_config.type == APIType.Responses:
             yield from self.get_responses_data()
+            return
+        if self.api_config.type == APIType.CohereChat:
+            yield from self.get_cohere_chat_data()
             return
         raise Exception("Unsupported API type")
 
@@ -242,6 +246,16 @@ class HFShareGPTDataGenerator(DataGenerator):
         for data in self.get_chat_data():
             if isinstance(data, ChatCompletionAPIData):
                 yield ResponsesAPIData(messages=data.messages, max_tokens=data.max_tokens)
+            else:
+                raise Exception(f"Expected ChatCompletionAPIData, got {type(data).__name__}")
+
+    def get_cohere_chat_data(self) -> Generator[InferenceAPIData, None, None]:
+        if self.tokenizer is None:
+            raise Exception("Tokenizer is required for Cohere chat API of HFShareGPTDataGenerator")
+
+        for data in self.get_chat_data():
+            if isinstance(data, ChatCompletionAPIData):
+                yield CohereChatAPIData(messages=data.messages, max_tokens=data.max_tokens)
             else:
                 raise Exception(f"Expected ChatCompletionAPIData, got {type(data).__name__}")
 
