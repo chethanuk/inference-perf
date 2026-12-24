@@ -40,6 +40,7 @@ from inference_perf.config.datagen.replay import (
     TraceLabTraceReplayConfig,
     WekaTraceReplayConfig,
 )
+from inference_perf.config.datagen.mmmu import MMMUConfig
 from inference_perf.config.datagen.visionarena import VisionArenaConfig
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "ConversationReplayConfig",
     "DataConfig",
     "DataGenType",
+    "MMMUConfig",
     "VisionArenaConfig",
     "ImageDatagenConfig",
     "MediaDatagenConfig",

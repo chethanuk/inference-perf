@@ -1,7 +1,7 @@
 # Multimodal Benchmarking
 
 Examples for benchmarking VLMs and audio-capable models with synthetic image,
-video, and audio payloads, plus a real-dataset image workload.
+video, and audio payloads, plus real-dataset image workloads.
 
 ## Files
 
@@ -11,6 +11,10 @@ video, and audio payloads, plus a real-dataset image workload.
   real `lmarena-ai/VisionArena-Chat` dataset (real prompts and images, no
   HuggingFace token required) instead of synthetic payloads. Use it when you
   want representative image sizes and prompts rather than generated ones.
+- **`mmmu.yaml`**: college-exam questions with their real figures from the
+  `MMMU/MMMU` dataset (no HuggingFace token required). A request carries the
+  question, its answer choices and all of its images, up to seven. Pick the
+  subjects to load, or leave them out to load all 30. Answers are not scored.
 - **`video_mp4.yaml`** — Video benchmark using the `mp4` wire format
   (one `video_url` block per request). Measures the full pipeline including
   server-side MP4 decode.
