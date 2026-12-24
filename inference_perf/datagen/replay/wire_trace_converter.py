@@ -43,7 +43,8 @@ from pathlib import Path, PurePath
 from types import ModuleType
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, TextIO, Tuple, Type
 
-from inference_perf.apis.image_parts import anthropic_image_to_part, is_image_part, openai_image_to_part
+from inference_perf.apis.image_parts import anthropic_image_to_part, openai_image_to_part
+from inference_perf.apis.media_parts import media_modality, to_otel_media
 from inference_perf.datagen.replay.replay_graph_types import REASONING_EFFORT_ATTRIBUTE
 
 # Detected file shapes, returned by detect_trace_format().
@@ -557,7 +558,7 @@ def _text_from_content(content: Any) -> str:
 
 
 def _text_parts(content: Any) -> List[Dict[str, Any]]:
-    """Convert a message content field to OTel parts: one text or image part per source part.
+    """Convert a message content field to OTel parts: one text or media part per source part.
 
     A structured content list keeps its part boundaries rather than being joined, so the
     converted message mirrors what the harness actually sent.
@@ -571,6 +572,8 @@ def _text_parts(content: Any) -> List[Dict[str, Any]]:
                 parts.append({"type": "text", "content": part.get("text", "")})
             elif isinstance(part, dict) and part.get("type") in ("image_url", "input_image"):
                 parts.append(openai_image_to_part(part))
+            elif media_modality(part) in ("audio", "video"):
+                parts.append(to_otel_media(part))
             elif isinstance(part, str) and part:
                 parts.append({"type": "text", "content": part})
         return parts
@@ -611,8 +614,8 @@ def _convert_responses_input(input_items: Any) -> List[Dict[str, Any]]:
 
         if item_type == "message":
             content = item.get("content", [])
-            if isinstance(content, list) and any(is_image_part(p) for p in content):
-                # An image keeps its own part, in place; text-only content stays one
+            if isinstance(content, list) and any(media_modality(p) for p in content):
+                # A media part stays separate, in place; text-only content stays one
                 # newline-joined text part.
                 messages.append({"role": item.get("role", ""), "parts": _text_parts(content)})
                 continue
@@ -760,17 +763,17 @@ def _convert_chat_messages(messages: List[Any]) -> List[Dict[str, Any]]:
 
 
 def _tool_result_content(content: Any, to_parts: Callable[[Any], List[Dict[str, Any]]]) -> Any:
-    """A tool result's content: a string, a parts list when it holds an image, else JSON text.
+    """A tool result's content: a string, a parts list when it holds media, else JSON text.
 
-    Keeping the parts of a list that holds an image (a screenshot read by a tool) makes
-    the image replay as an image rather than as base64 text. A block ``to_parts`` does not
+    Keeping the parts of a list that holds media (a screenshot read by a tool) makes
+    it replay as media rather than as base64 text. A block ``to_parts`` does not
     convert (e.g. an Anthropic ``search_result``) is kept as its JSON text.
     """
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         parts = [part for block in content for part in to_parts([block]) or [{"type": "text", "content": json.dumps(block)}]]
-        if any(is_image_part(part) for part in parts):
+        if any(media_modality(part) for part in parts):
             return parts
     return json.dumps(content)
 

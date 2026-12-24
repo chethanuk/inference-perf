@@ -34,7 +34,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace as dc_replace
 from enum import Enum
 from multiprocessing.managers import DictProxy, SyncManager
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from aiohttp import ClientResponse
 from PIL import Image as PILImage
@@ -62,8 +62,9 @@ from inference_perf.apis.anthropic_messages import (
 )
 from inference_perf.apis.chat import ChatMessage, reasoning_field
 from inference_perf.apis.image_parts import base64_size, image_bytes, is_image_part, to_otel_part
+from inference_perf.apis.media_parts import media_modality, to_otel_media
 from inference_perf.apis.response_errors import EmptyResponseError, InBandError, in_band_error
-from inference_perf.payloads import Image, Images, RequestMetrics, Text
+from inference_perf.payloads import Audio, Audios, Image, Images, RequestMetrics, Text, Video, Videos
 from inference_perf.apis.streaming_parser import finish_reason_of, parse_sse_stream
 from inference_perf.apis.unary_response import ChatCompletionResponse
 from inference_perf.config import APIConfig, APIType, DataConfig, SessionReplayConfig
@@ -108,6 +109,25 @@ def replayed_images(messages: List[ChatMessage]) -> Optional[Images]:
             if width and height and data is not None:
                 instances.append(Image(pixels=width * height, bytes=base64_size(data), aspect_ratio=width / height))
     return Images(count=count, instances=instances) if count else None
+
+
+def replayed_audios(messages: List[ChatMessage]) -> Optional[Audios]:
+    """Audio metrics for a replayed request, None without audio. Inline clips are listed with their size."""
+    count, sizes = _clip_sizes(messages, "audio")
+    return Audios(count=count, instances=[Audio(bytes=size) for size in sizes]) if count else None
+
+
+def replayed_videos(messages: List[ChatMessage]) -> Optional[Videos]:
+    """Video metrics for a replayed request, None without video. Inline clips are listed with their size."""
+    count, sizes = _clip_sizes(messages, "video")
+    return Videos(count=count, instances=[Video(bytes=size) for size in sizes]) if count else None
+
+
+def _clip_sizes(messages: List[ChatMessage], modality: str) -> Tuple[int, List[int]]:
+    """How many clips of one modality the messages hold, and the byte size of each inline one."""
+    lists = [message.content for message in messages if isinstance(message.content, list)]
+    clips = [to_otel_media(part) for content in lists for part in content if media_modality(part) == modality]
+    return len(clips), [base64_size(str(clip["content"])) for clip in clips if clip.get("content")]
 
 
 def _image_dimensions(data: str) -> Tuple[int, int]:
@@ -1261,7 +1281,12 @@ class SessionChatCompletionAPIData(ChatCompletionAPIData):
             )
             output_len += count_tool_tokens(tokenizer, [*parsed.tool_names, *parsed.tool_arguments])
             info = SessionInferenceInfo(
-                request_metrics=RequestMetrics(text=Text(input_tokens=prompt_len), image=replayed_images(self.messages)),
+                request_metrics=RequestMetrics(
+                    text=Text(input_tokens=prompt_len),
+                    image=replayed_images(self.messages),
+                    audio=replayed_audios(self.messages),
+                    video=replayed_videos(self.messages),
+                ),
                 response_metrics=StreamedResponseMetrics(
                     response_chunks=response_chunks,
                     chunk_times=chunk_times,
@@ -1331,7 +1356,12 @@ class SessionChatCompletionAPIData(ChatCompletionAPIData):
             )
             output_len += count_tool_tokens(tokenizer, message_tool_texts(output_message))
             info = SessionInferenceInfo(
-                request_metrics=RequestMetrics(text=Text(input_tokens=prompt_len), image=replayed_images(self.messages)),
+                request_metrics=RequestMetrics(
+                    text=Text(input_tokens=prompt_len),
+                    image=replayed_images(self.messages),
+                    audio=replayed_audios(self.messages),
+                    video=replayed_videos(self.messages),
+                ),
                 response_metrics=UnaryResponseMetrics(
                     output_tokens=output_len, server_usage=server_usage, finish_reason=finish_reason
                 ),
@@ -1635,14 +1665,15 @@ class ReplayGraphSessionGeneratorBase(SessionGenerator, LazyLoadDataMixin):
             self.session_completion_queue: Any = mp_manager.Queue()
         else:
             self.session_completion_queue = None
-        # Copied into workers along with the generator. Only opt-in runs need a
-        # shared proxy, and only the first incompatible turn per worker uses it.
+        # Copied into workers along with the generator. Only runs that can drop a
+        # recorded value need a shared proxy, and only the first such turn per worker uses it.
         self._warned_reasoning_effort = False
+        self._warned_omitted_clips = False
         self._shared_replay_warnings: Optional[DictProxy[str, str]] = None
         # Only OTel trace replay exposes the allow-list; the other replay
         # configs have no recorded effort to forward, so read it defensively.
         request_params = getattr(replay_config, "replay_request_params", []) if replay_config is not None else []
-        if mp_manager is not None and "reasoning_effort" in request_params:
+        if mp_manager is not None and ("reasoning_effort" in request_params or api_config.type == APIType.AnthropicMessages):
             self._shared_replay_warnings = mp_manager.dict()
 
         self.sessions: List[Optional[ReplaySession]] = []
@@ -2251,18 +2282,42 @@ class ReplayGraphSessionGeneratorBase(SessionGenerator, LazyLoadDataMixin):
             return effort
         if not self._warned_reasoning_effort:
             self._warned_reasoning_effort = True
-            # setdefault is one atomic operation on the manager's dictionary:
-            # only the worker whose token is stored should emit the warning.
-            token = uuid.uuid4().hex
-            if (
-                self._shared_replay_warnings is None
-                or self._shared_replay_warnings.setdefault("reasoning_effort", token) == token
-            ):
+            if self._first_across_workers("reasoning_effort"):
                 logger.warning("Skipping recorded reasoning_effort %r: unsupported by target API %s", effort, target_api.value)
         return None
 
+    def _first_across_workers(self, warning: str) -> bool:
+        # setdefault is one atomic operation on the manager's dictionary:
+        # only the worker whose token is stored should emit the warning.
+        token = uuid.uuid4().hex
+        return self._shared_replay_warnings is None or self._shared_replay_warnings.setdefault(warning, token) == token
+
+    def _without_clips(self, content: List[Dict[str, object]]) -> Union[str, List[Dict[str, object]]]:
+        """``content`` for the Anthropic Messages API, which has no audio or video block.
+
+        Each clip becomes the text ``[audio omitted]`` or ``[video omitted]``. The result is a
+        string when no image is left.
+        """
+        kinds = [media_modality(part) for part in content]
+        if "audio" not in kinds and "video" not in kinds:
+            return content
+        if not self._warned_omitted_clips:
+            self._warned_omitted_clips = True
+            if self._first_across_workers("omitted_clips"):
+                logger.warning(
+                    "The Anthropic Messages API has no audio or video input: each recorded clip is replaced by a short "
+                    "text, so those prompts are smaller than recorded. Use api.type: chat to send them"
+                )
+        parts: List[Dict[str, object]] = [
+            {"type": "text", "text": f"[{kind} omitted]"} if kind in ("audio", "video") else part
+            for kind, part in zip(kinds, content, strict=True)
+        ]
+        return parts if "image" in kinds else " ".join(str(part["text"]) for part in parts)
+
     def load_lazy_data(self, data: LazyLoadInferenceAPIData) -> InferenceAPIData:
         event = self._resolve_event(data)
+        api_config = getattr(self, "api_config", None)
+        target_api = api_config.type if api_config is not None else APIType.Chat
 
         chat_messages = []
         original_messages: List[Dict[str, Any]] = []
@@ -2280,12 +2335,15 @@ class ReplayGraphSessionGeneratorBase(SessionGenerator, LazyLoadDataMixin):
                 tool_call_id = getattr(msg, "tool_call_id", None)
                 reasoning_content = getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None)
 
+            if target_api == APIType.AnthropicMessages and isinstance(content, list):
+                content = self._without_clips(content)
+
             if tool_calls is not None:
                 # Preserve any assistant preamble content alongside the tool calls
                 # so chat_messages (which becomes the wire payload when no
                 # substitution/injection runs) is not lossy.
-                has_image = isinstance(content, list) and any(is_image_part(b) for b in content)
-                tc_content = content if (isinstance(content, str) or has_image) and content else None
+                has_media = isinstance(content, list) and any(media_modality(b) for b in content)
+                tc_content = content if (isinstance(content, str) or has_media) and content else None
                 chat_messages.append(
                     ChatMessage(role=role, content=tc_content, tool_calls=tool_calls, reasoning_content=reasoning_content)
                 )
@@ -2297,9 +2355,9 @@ class ReplayGraphSessionGeneratorBase(SessionGenerator, LazyLoadDataMixin):
                 original_messages.append(tc_msg)
                 continue
 
-            # A parts list carrying a recorded image is sent as is; any other list is
+            # A parts list carrying recorded media is sent as is; any other list is
             # flattened to text.
-            if isinstance(content, list) and not any(is_image_part(block) for block in content):
+            if isinstance(content, list) and not any(media_modality(block) for block in content):
                 content_parts = []
                 for block in content:
                     if isinstance(block, dict):
@@ -2345,8 +2403,6 @@ class ReplayGraphSessionGeneratorBase(SessionGenerator, LazyLoadDataMixin):
             request_session_id = data.session_id + gc.session_id_suffix
 
         api_data_class: type[SessionChatCompletionAPIData] = SessionChatCompletionAPIData
-        api_config = getattr(self, "api_config", None)
-        target_api = api_config.type if api_config is not None else APIType.Chat
         if target_api == APIType.AnthropicMessages:
             api_data_class = SessionAnthropicMessagesAPIData
 
