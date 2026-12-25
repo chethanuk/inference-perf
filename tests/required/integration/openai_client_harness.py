@@ -39,7 +39,13 @@ class ConcreteOpenAIClient(openAIModelServerClient):
     neither participates in the request path under test."""
 
     def get_supported_apis(self) -> List[APIType]:
-        return [APIType.Chat, APIType.Completion, APIType.AnthropicMessages, APIType.SGLangGenerate]
+        return [
+            APIType.Chat,
+            APIType.Completion,
+            APIType.AnthropicMessages,
+            APIType.SGLangGenerate,
+            APIType.ImageGeneration,
+        ]
 
     def get_prometheus_metric_metadata(self) -> OpenAIMetrics:
         raise NotImplementedError("no server metrics are scraped in the integration tier")

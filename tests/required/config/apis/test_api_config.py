@@ -205,6 +205,21 @@ def test_pooling_rejects_response_format() -> None:
         APIConfig(type=APIType.Pooling, response_format=ResponseFormat(type=ResponseFormatType.JSON_OBJECT))
 
 
+# api.type image_generation with streaming on, a response_format or async_polling -> each rejected: the reply is one
+# body of images, with no text to stream or constrain, and polling would record that body whole.
+@pytest.mark.parametrize(
+    "option, message",
+    [
+        ({"streaming": True}, "streaming is not supported for the image_generation API"),
+        ({"response_format": {"type": "json_object"}}, "response_format is not supported for the image_generation API"),
+        ({"async_polling": {}}, "async_polling is not supported for the image_generation API"),
+    ],
+)
+def test_image_generation_rejects_unsupported_options(option: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        APIConfig.model_validate({"type": "image_generation", **option})
+
+
 def test_rerank_config_defaults() -> None:
     cfg = RerankConfig()
     assert cfg.document_count == 10

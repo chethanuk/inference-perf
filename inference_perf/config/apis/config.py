@@ -34,6 +34,7 @@ class APIType(Enum):
     VLLMGenerativeScoring = "vllm_generative_scoring"
     TGIGenerate = "tgi_generate"
     Pooling = "pooling"
+    ImageGeneration = "image_generation"
 
 
 class EmbeddingsEncodingFormat(Enum):
@@ -155,7 +156,13 @@ class AsyncPollingConfig(StrictBaseModel):
 
 # API types that return a single JSON body with no generated text, and so can
 # neither stream nor constrain output to a schema.
-_NO_GENERATION_API_TYPES = (APIType.Embeddings, APIType.Rerank, APIType.VLLMGenerativeScoring, APIType.Pooling)
+_NO_GENERATION_API_TYPES = (
+    APIType.Embeddings,
+    APIType.Rerank,
+    APIType.VLLMGenerativeScoring,
+    APIType.Pooling,
+    APIType.ImageGeneration,
+)
 # Audio multipart endpoints: non-streaming in v1, and OpenAI's audio
 # response_format is a format string rather than a JSON-schema object.
 _AUDIO_API_TYPES = (APIType.AudioTranscription, APIType.AudioTranslation)
@@ -169,6 +176,7 @@ class APIConfig(StrictBaseModel):
             "embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
             "until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
             "audio transcription or audio translation, vLLM's /inference/v1/generate with token IDs, "
+            "SGLang's /v1/images/generations with base64 images, "
             "or TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream)."
         ),
     )
@@ -256,6 +264,9 @@ class APIConfig(StrictBaseModel):
                 raise ValueError("return_token_ids requires streaming")
         if self.async_polling is not None and self.streaming:
             raise ValueError("streaming is not supported when async_polling is configured")
+        # The polling path records reply bodies whole, and an image reply holds megabytes of base64.
+        if self.async_polling is not None and self.type == APIType.ImageGeneration:
+            raise ValueError("async_polling is not supported for the image_generation API")
         if self.type != APIType.Embeddings and self.embeddings is not None:
             raise ValueError("embeddings options are only valid when type is 'embeddings'")
         if self.type != APIType.Rerank and self.rerank is not None:

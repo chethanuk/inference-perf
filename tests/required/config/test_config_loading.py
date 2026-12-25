@@ -379,6 +379,18 @@ def test_tgi_generate_accepted_without_lora_traffic_split() -> None:
     assert config.load.lora_traffic_split is None
 
 
+# api.type image_generation with a LoRA traffic split -> rejected: every image would come from the base model.
+def test_image_generation_rejects_lora_traffic_split() -> None:
+    with pytest.raises(ValueError, match="lora_traffic_split is not supported with api.type 'image_generation'"):
+        Config.model_validate({"api": {"type": "image_generation"}, "load": _LORA_SPLIT})
+
+
+# api.type image_generation with no split -> accepted.
+def test_image_generation_accepted_without_lora_traffic_split() -> None:
+    config = Config.model_validate({"api": {"type": "image_generation"}})
+    assert config.load.lora_traffic_split is None
+
+
 # --- batch load type -----------------------------------------------------
 
 # One batch stage of one job of 2 records.

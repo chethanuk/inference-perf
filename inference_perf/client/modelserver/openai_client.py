@@ -802,6 +802,8 @@ class openAIModelServerClientSession(ModelServerClientSession):
             operation_name = "generative_scoring"
         elif self.client.api_config.type == APIType.Pooling:
             operation_name = "pooling"
+        elif self.client.api_config.type == APIType.ImageGeneration:
+            operation_name = "images.generations"
         else:
             operation_name = "completions"
 
@@ -884,7 +886,11 @@ class openAIModelServerClientSession(ModelServerClientSession):
                                 enqueue_pending = True
                             else:
                                 # Read response body once to avoid double-read issue
-                                response_content = await response.text()
+                                raw_content = await response.text()
+                                # An image reply is not kept, on failures too: it holds megabytes of base64 or
+                                # signed URLs. process_response reads the body again from the response.
+                                if self.client.api_config.type != APIType.ImageGeneration:
+                                    response_content = raw_content
 
                                 if response.status == 200:
                                     info = await data.process_response(
@@ -909,8 +915,11 @@ class openAIModelServerClientSession(ModelServerClientSession):
                                 # to ensure proper state cleanup (e.g. releasing locks in multi-turn chat)
                                 # and failure propagation.
                                 if response is not None:
+                                    error_msg = response_content
+                                    if self.client.api_config.type == APIType.ImageGeneration:
+                                        error_msg = f"status {response.status}, reply body not kept"
                                     error = ErrorResponseInfo(
-                                        error_msg=response_content,
+                                        error_msg=error_msg,
                                         error_type=f"HTTP Error {response.status}",
                                     )
                                     exception = Exception(f"{error.error_type}: {error.error_msg}")
