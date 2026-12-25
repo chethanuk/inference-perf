@@ -13,20 +13,23 @@
 # limitations under the License.
 """Unit tests for the request and response shape of Cohere's v2 embed API."""
 
+from json import JSONDecodeError
+from traceback import format_exception
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiohttp import ContentTypeError
 
 from inference_perf.apis import CohereEmbedAPIData, InferenceInfo, UnaryResponseMetrics
 from inference_perf.apis.response_errors import InBandError, InvalidResponseError
 from inference_perf.config import APIConfig, APIType, EmbeddingsConfig, EmbeddingsEncodingFormat
 
 
-# Parses `body` as the 200 reply to a request with the texts "one two" and "three". The tokenizer counts words, so
-# the client's own count is 3.
+# Parses `body` as the 200 reply to a request with the texts "one two" and "three"; an exception is raised as the
+# reply's JSON error. The tokenizer counts words, so the client's own count is 3.
 async def _process(body: object) -> InferenceInfo:
     response = MagicMock()
-    response.json = AsyncMock(return_value=body)
+    response.json = AsyncMock(side_effect=[body])
     tokenizer = MagicMock()
     tokenizer.count_tokens = lambda text: len(text.split())
     data = CohereEmbedAPIData(texts=["one two", "three"])
@@ -109,7 +112,18 @@ async def test_a_200_without_one_embedding_per_text_is_a_failure(body: object) -
     assert str(raised.value) == "200 response without one embedding per text"
 
 
-# A 200 whose body is {"error": ...} is recorded as that error.
-async def test_a_200_with_an_error_body_is_that_error() -> None:
-    with pytest.raises(InBandError, match="input too long"):
-        await _process({"error": {"message": "input too long"}})
+# A 200 that is an error body, or is not JSON -> a failure with a fixed reason. "secret" from the reply is in no message.
+@pytest.mark.parametrize(
+    ("body", "error", "reason"),
+    [
+        ({"error": {"message": "secret"}}, InBandError, "200 response with an error body"),
+        (JSONDecodeError("Expecting value", "secret", 0), InvalidResponseError, "200 response that is not JSON"),
+        (ContentTypeError(MagicMock(), (), message="secret"), InvalidResponseError, "200 response that is not JSON"),
+    ],
+    ids=["error body", "malformed", "not a JSON content type"],
+)
+async def test_an_unusable_200_is_a_failure(body: object, error: type[InvalidResponseError], reason: str) -> None:
+    with pytest.raises(error) as raised:
+        await _process(body)
+    assert str(raised.value) == reason
+    assert "secret" not in "".join(format_exception(raised.value))

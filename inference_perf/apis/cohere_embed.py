@@ -15,7 +15,7 @@
 
 from typing import List, Optional
 
-from aiohttp import ClientResponse
+from aiohttp import ClientResponse, ContentTypeError
 from inference_perf.apis import InferenceAPIData, InferenceInfo, UnaryResponseMetrics
 from inference_perf.apis.response_errors import InBandError, InvalidResponseError, in_band_error
 from inference_perf.config import APIConfig, APIType, EmbeddingsConfig, EmbeddingsEncodingFormat
@@ -74,10 +74,13 @@ class CohereEmbedAPIData(InferenceAPIData):
     async def process_response(
         self, response: ClientResponse, config: APIConfig, tokenizer: CustomTokenizer, lora_adapter: Optional[str] = None
     ) -> InferenceInfo:
-        data = await response.json()
-        # A 200 whose body is an error payload is that error, not a success.
-        if (error_payload := in_band_error(data)) is not None:
-            raise InBandError(error_payload)
+        # A failure has a fixed reason, never text from the reply: a server can quote the request in its errors.
+        try:
+            data = await response.json()
+        except (ValueError, ContentTypeError):
+            raise InvalidResponseError("200 response that is not JSON") from None
+        if in_band_error(data) is not None:
+            raise InBandError("200 response with an error body")
         # `embeddings` holds one list per embedding type, with one entry per text. At most one type is requested.
         # Anything else is a failed request, including no entries, because a request always has a text.
         embeddings = data.get("embeddings") if isinstance(data, dict) else None

@@ -458,7 +458,7 @@ def _build_multipart_form(payload: RequestBody, files: Sequence[MultipartFile]) 
 
 
 def _strip_embeddings_vectors(response_content: str) -> str:
-    """Keep only `model` and `usage` from a successful embeddings, embed or pooling response body.
+    """Keep only `model` and `usage` from a successful embeddings or pooling response body.
 
     The body is stored on every request's metric, and for these APIs it is mostly
     the vectors, which nothing reads. Keeping them grows memory with every request.
@@ -1021,6 +1021,22 @@ class openAIModelServerClientSession(ModelServerClientSession):
                     )
                     continue
 
+                # A Cohere embed reply repeats the texts and carries the vectors, and an error can quote either, so
+                # none of it reaches the report, the span or the log. Only an exception whose text cannot come from
+                # the reply keeps that text.
+                if self.client.api_config.type == APIType.CohereEmbed:
+                    response_content = ""
+                    if (
+                        error is not None
+                        and not cancelled
+                        and not isinstance(
+                            caught_exception, (InvalidResponseError, aiohttp.ClientConnectorError, asyncio.TimeoutError)
+                        )
+                    ):
+                        error = ErrorResponseInfo(error_type=error.error_type, error_msg="the server did not return a result")
+                        if caught_exception is not None:
+                            caught_exception = Exception(f"{error.error_type}: {error.error_msg}")
+
                 # Deferred to here so a fault that is about to be retried does not log an
                 # ERROR with a stack trace: only a fault we are giving up on is an error.
                 if caught_exception is not None:
@@ -1087,7 +1103,7 @@ class openAIModelServerClientSession(ModelServerClientSession):
 
         # Only a successful body is stripped. A failed one is kept whole because it
         # carries the server's error message, including a 200 recorded as a failure.
-        if self.client.api_config.type in (APIType.Embeddings, APIType.Pooling, APIType.CohereEmbed) and error is None:
+        if self.client.api_config.type in (APIType.Embeddings, APIType.Pooling) and error is None:
             response_content = _strip_embeddings_vectors(response_content)
 
         metric = RequestLifecycleMetric(

@@ -76,6 +76,8 @@ api:
 
 The prompt token count comes from `meta.billed_units.input_tokens` in the reply, or from the client's tokenizer when the reply has no count. By default vLLM cuts a text that is longer than the model's limit and returns no error, so the server's count can be below the configured input length.
 
+No part of a `/v2/embed` reply is kept, because it repeats the texts and carries the vectors. A failed request is reported with its HTTP status or error type and a fixed reason, so the server's own error text is not shown in the reports, the logs or the traces.
+
 With `type: rerank`, requests go to `/v1/rerank` by default. A rerank request scores a query against a list of documents and generates no tokens, so `streaming` and `response_format` are not supported and TTFT, TPOT, ITL and NTPOT are not reported. There is no single rerank wire format across vendors, so the route and request field names are configurable under `rerank`:
 
 ```yaml
