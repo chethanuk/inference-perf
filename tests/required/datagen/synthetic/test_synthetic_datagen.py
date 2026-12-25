@@ -31,6 +31,7 @@ from inference_perf.apis import (
     ResponsesAPIData,
     SGLangGenerateAPIData,
     TGIGenerateAPIData,
+    VertexAPIData,
 )
 from inference_perf.config import (
     APIConfig,
@@ -381,6 +382,59 @@ def test_synthetic_datagen_tgi_generate_refuses_empty_inputs() -> None:
         output_distribution=output_distribution,
     )
     assert SyntheticDataGenerator(APIConfig(type=APIType.TGIGenerate), one, DummyCustomTokenizer()).input_lengths.min() == 1
+
+
+# A synthetic config with 3 inputs of `length` tokens and 3 outputs of 7.
+def _fixed_lengths(length: int) -> DataConfig:
+    return DataConfig(
+        type=DataGenType.Synthetic,
+        input_distribution=Distribution(
+            type=DistributionType.FIXED, min=length, max=length, mean=length, std_dev=0, total_count=3
+        ),
+        output_distribution=Distribution(type=DistributionType.FIXED, min=5, max=10, mean=7, std_dev=1, total_count=3),
+    )
+
+
+# 15-token inputs and 7-token outputs with api.type vertex and no vertex block -> a wrapped /generate request whose
+# prompt is 15 tokens and whose max_tokens is 7.
+def test_synthetic_datagen_vertex_generate_by_default() -> None:
+    tokenizer = DummyCustomTokenizer()
+    generator = SyntheticDataGenerator(APIConfig(type=APIType.Vertex), _fixed_lengths(15), tokenizer)
+
+    data = generator.load_lazy_data(LazyLoadInferenceAPIData(data_index=2))
+
+    assert isinstance(data, VertexAPIData) and isinstance(data.instance, TGIGenerateAPIData)
+    assert tokenizer.count_tokens(data.instance.prompt) == 15
+    assert data.instance.max_tokens == 7
+
+
+# The same with api.vertex.instance chat -> a wrapped chat request with one 15-token user message and max_tokens 7.
+def test_synthetic_datagen_vertex_chat() -> None:
+    tokenizer = DummyCustomTokenizer()
+    api_config = APIConfig.model_validate({"type": "vertex", "vertex": {"instance": "chat"}})
+    generator = SyntheticDataGenerator(api_config, _fixed_lengths(15), tokenizer)
+
+    data = generator.load_lazy_data(LazyLoadInferenceAPIData(data_index=2))
+
+    assert isinstance(data, VertexAPIData) and isinstance(data.instance, ChatCompletionAPIData)
+    assert [message.role for message in data.instance.messages] == ["user"]
+    content = data.instance.messages[0].content
+    assert isinstance(content, str) and tokenizer.count_tokens(content) == 15
+    assert data.instance.max_tokens == 7
+
+
+# An input length of 0 with a generate instance -> refused at startup: TGI rejects an empty `inputs`.
+def test_synthetic_datagen_vertex_generate_refuses_empty_inputs() -> None:
+    with pytest.raises(ValueError, match=r"Minimum input length \(0\) must be at least 1 with api.type: vertex"):
+        SyntheticDataGenerator(APIConfig(type=APIType.Vertex), _fixed_lengths(0), DummyCustomTokenizer())
+
+
+# A generate instance with an input length of 1, or a chat instance with 0 -> accepted.
+@pytest.mark.parametrize("instance, length", [("generate", 1), ("chat", 0)])
+def test_synthetic_datagen_vertex_accepts_the_shortest_inputs(instance: str, length: int) -> None:
+    api_config = APIConfig.model_validate({"type": "vertex", "vertex": {"instance": instance}})
+    generator = SyntheticDataGenerator(api_config, _fixed_lengths(length), DummyCustomTokenizer())
+    assert generator.input_lengths.min() == length
 
 
 # api.type sglang_generate with no output_distribution -> rejected, as for completions: /generate generates.

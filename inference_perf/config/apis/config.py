@@ -34,6 +34,7 @@ class APIType(Enum):
     VLLMGenerativeScoring = "vllm_generative_scoring"
     TGIGenerate = "tgi_generate"
     Pooling = "pooling"
+    Vertex = "vertex"
 
 
 class EmbeddingsEncodingFormat(Enum):
@@ -153,6 +154,18 @@ class AsyncPollingConfig(StrictBaseModel):
         return self
 
 
+class VertexInstance(Enum):
+    GENERATE = "generate"
+    CHAT = "chat"
+
+
+class VertexConfig(StrictBaseModel):
+    instance: VertexInstance = Field(
+        default=VertexInstance.GENERATE,
+        description="Request body to wrap in 'instances': 'generate' (the tgi_generate body) or 'chat'.",
+    )
+
+
 # API types that return a single JSON body with no generated text, and so can
 # neither stream nor constrain output to a schema.
 _NO_GENERATION_API_TYPES = (APIType.Embeddings, APIType.Rerank, APIType.VLLMGenerativeScoring, APIType.Pooling)
@@ -169,7 +182,8 @@ class APIConfig(StrictBaseModel):
             "embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
             "until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
             "audio transcription or audio translation, vLLM's /inference/v1/generate with token IDs, "
-            "or TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream)."
+            "TGI's native /generate and /generate_stream, or TGI's /vertex, which wraps another body in 'instances' "
+            "(all three experimental: TGI is in maintenance mode upstream)."
         ),
     )
     streaming: bool = Field(
@@ -208,6 +222,9 @@ class APIConfig(StrictBaseModel):
         default=None,
         description="Generative scoring request options. Required when type is 'vllm_generative_scoring' and only valid then.",
     )
+    vertex: Optional[VertexConfig] = Field(
+        default=None, description="Vertex request options. Only valid when type is 'vertex'."
+    )
     session_id_header_key: Optional[str] = Field(
         default=None, description="Header used to send the session ID with each request in multi-turn benchmarks."
     )
@@ -230,7 +247,8 @@ class APIConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_no_generation_options(self) -> "APIConfig":
-        if self.type in _NO_GENERATION_API_TYPES or self.type in _AUDIO_API_TYPES:
+        # /vertex answers once, and response_format would sit outside the wrapped body.
+        if self.type in _NO_GENERATION_API_TYPES or self.type in _AUDIO_API_TYPES or self.type == APIType.Vertex:
             if self.streaming:
                 raise ValueError(f"streaming is not supported for the {self.type.value} API")
             if self.response_format is not None:
@@ -265,4 +283,6 @@ class APIConfig(StrictBaseModel):
             raise ValueError("vllm_generative_scoring.label_token_ids is required when type is 'vllm_generative_scoring'")
         if self.type != APIType.VLLMGenerativeScoring and self.vllm_generative_scoring is not None:
             raise ValueError("vllm_generative_scoring options are only valid when type is 'vllm_generative_scoring'")
+        if self.type != APIType.Vertex and self.vertex is not None:
+            raise ValueError("vertex options are only valid when type is 'vertex'")
         return self

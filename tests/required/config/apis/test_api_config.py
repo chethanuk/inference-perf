@@ -300,6 +300,51 @@ def test_tgi_generate_read_from_cli() -> None:
     assert cfg.api.type == APIType.TGIGenerate
 
 
+# api.type vertex with no vertex block, and api.vertex.instance chat -> both accepted.
+@pytest.mark.parametrize("options, instance", [({}, None), ({"vertex": {"instance": "chat"}}, "chat")])
+def test_vertex_accepted(options: dict[str, object], instance: str | None) -> None:
+    cfg = APIConfig.model_validate({"type": "vertex", **options})
+    assert cfg.type.value == "vertex"
+    assert (cfg.vertex.instance.value if cfg.vertex else None) == instance
+
+
+# api.vertex: {} -> a generate instance.
+def test_vertex_instance_defaults_to_generate() -> None:
+    cfg = APIConfig.model_validate({"type": "vertex", "vertex": {}})
+    assert cfg.vertex is not None and cfg.vertex.instance.value == "generate"
+
+
+# api.vertex.instance embeddings -> rejected: TGI's /vertex takes generate and chat bodies.
+def test_vertex_rejects_an_unknown_instance() -> None:
+    with pytest.raises(ValidationError, match="Input should be 'generate' or 'chat'"):
+        APIConfig.model_validate({"type": "vertex", "vertex": {"instance": "embeddings"}})
+
+
+# vertex with streaming on -> rejected: /vertex answers once.
+def test_vertex_rejects_streaming() -> None:
+    with pytest.raises(ValidationError, match="streaming is not supported for the vertex API"):
+        APIConfig.model_validate({"type": "vertex", "streaming": True})
+
+
+# vertex with a response_format -> rejected: it would be sent outside `instances`.
+def test_vertex_rejects_response_format() -> None:
+    with pytest.raises(ValidationError, match="response_format is not supported for the vertex API"):
+        APIConfig.model_validate({"type": "vertex", "response_format": {"type": "json_object"}})
+
+
+# api.vertex with type chat -> rejected: nothing would be wrapped.
+def test_vertex_options_rejected_for_another_type() -> None:
+    with pytest.raises(ValidationError, match="vertex options are only valid when type is 'vertex'"):
+        APIConfig.model_validate({"type": "chat", "vertex": {"instance": "chat"}})
+
+
+# api.type vertex and api.vertex.instance chat from the CLI -> both reach the config.
+def test_vertex_read_from_cli() -> None:
+    cfg = read_config(cli_overrides={"api": {"type": "vertex", "vertex": {"instance": "chat"}}})
+    assert cfg.api.type.value == "vertex"
+    assert cfg.api.vertex is not None and cfg.api.vertex.instance.value == "chat"
+
+
 # Streaming chat and streaming completion both accept return_token_ids. It is off by default.
 @pytest.mark.parametrize("api_type", [APIType.Chat, APIType.Completion])
 def test_return_token_ids_accepted_for_streaming_chat_and_completion(api_type: APIType) -> None:

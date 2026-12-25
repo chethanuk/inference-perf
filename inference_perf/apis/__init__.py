@@ -35,6 +35,7 @@ from .ollama import OllamaChatAPIData, OllamaGenerateAPIData
 from .vllm_generate import VLLMGenerateAPIData
 from .vllm_generative_scoring import VLLMGenerativeScoringAPIData
 from .tgi_generate import TGIGenerateAPIData
+from .vertex import VertexAPIData
 from .pooling import PoolingAPIData, PoolingResponseMetrics
 
 __all__ = [
@@ -61,6 +62,7 @@ __all__ = [
     "VLLMGenerateAPIData",
     "VLLMGenerativeScoringAPIData",
     "TGIGenerateAPIData",
+    "VertexAPIData",
     "PoolingAPIData",
     "PoolingResponseMetrics",
     "UnaryResponseMetrics",

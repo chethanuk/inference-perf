@@ -16,7 +16,7 @@ TGI's wire format (system_fingerprint, empty request ids, role repeated in every
 streaming delta, flat {"error", "error_type"} body at 422)."""
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from backend_client_suite import (
@@ -166,7 +166,7 @@ BACKEND = Backend(
         "object": "list",
         "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "meta-llama"}],
     },
-    expected_supported_apis=[APIType.Completion, APIType.Chat, APIType.TGIGenerate],
+    expected_supported_apis=[APIType.Completion, APIType.Chat, APIType.TGIGenerate, APIType.Vertex],
     expected_metric_filters=[],
     queue_metric_name="tgi_queue_size",
 )
@@ -264,3 +264,29 @@ def test_ignore_eos_warning_for_tgi_generate(api_type: APIType, warned: bool, ca
         make_client(BACKEND, APIConfig(type=api_type))
 
     assert any("has no option to generate past" in r.getMessage() for r in caplog.records) is warned
+
+
+# api.type vertex with server.ignore_eos true -> one startup warning naming /vertex, for a generate and a chat
+# instance: TGI has no such option for either. With ignore_eos false -> none.
+@pytest.mark.parametrize("instance", ["generate", "chat"])
+@pytest.mark.parametrize("ignore_eos", [True, False])
+def test_ignore_eos_warning_for_vertex(ignore_eos: bool, instance: str, caplog: pytest.LogCaptureFixture) -> None:
+    with (
+        caplog.at_level("WARNING", logger="inference_perf.client.modelserver.tgi_client"),
+        patch("inference_perf.client.modelserver.openai_client.CustomTokenizer"),
+        patch("inference_perf.client.modelserver.openai_client.openAIModelServerClient.wait_until_ready"),
+    ):
+        TGImodelServerClient(
+            metrics_collector=MagicMock(),
+            api_config=APIConfig.model_validate({"type": "vertex", "vertex": {"instance": instance}}),
+            uri=BASE_URI,
+            model_name=MODEL,
+            tokenizer_config=None,
+            max_tcp_connections=4,
+            additional_filters=[],
+            ignore_eos=ignore_eos,
+        )
+
+    warnings = [r.getMessage() for r in caplog.records if "has no option to generate past" in r.getMessage()]
+    assert len(warnings) == int(ignore_eos)
+    assert all("TGI's /vertex" in warning for warning in warnings)

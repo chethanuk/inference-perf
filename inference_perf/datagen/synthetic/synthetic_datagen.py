@@ -34,8 +34,10 @@ from inference_perf.apis import (
     ResponsesAPIData,
     SGLangGenerateAPIData,
     TGIGenerateAPIData,
+    VertexAPIData,
 )
 from inference_perf.config import APIConfig, APIType, DataConfig, RerankConfig
+from inference_perf.config.apis.config import VertexConfig, VertexInstance
 from inference_perf.utils.custom_tokenizer import CustomTokenizer
 from ..base import DataGenerator, LazyLoadDataMixin
 from ..datagen_utils import converge_to_exact_length_text, pregenerate_lengths
@@ -103,6 +105,16 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
                 f"Minimum input length ({min_input}) must be at least 1 with api.type: tgi_generate: "
                 "TGI rejects an empty inputs string."
             )
+        self.vertex_instance = (api_config.vertex or VertexConfig()).instance
+        if (
+            api_config.type == APIType.Vertex
+            and self.vertex_instance == VertexInstance.GENERATE
+            and (min_input := int(self.input_lengths.min())) < 1
+        ):
+            raise ValueError(
+                f"Minimum input length ({min_input}) must be at least 1 with api.type: vertex and a generate instance: "
+                "TGI rejects an empty inputs string."
+            )
         if self.config and self.config.corpus_file_path:
             corpus_path = Path(self.config.corpus_file_path)
         else:
@@ -137,6 +149,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.Vertex,
         ]
 
     def is_io_distribution_supported(self) -> bool:
@@ -256,6 +269,15 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             prompt_text = self._generate_exact_length_text(length)
             self._log_progress()
             return TGIGenerateAPIData(prompt=prompt_text, max_tokens=self.output_lengths[n % len(self.output_lengths)])
+        elif self.api_config.type == APIType.Vertex:
+            length = self.input_lengths[n % len(self.input_lengths)]
+            prompt_text = self._generate_exact_length_text(length)
+            self._log_progress()
+            max_tokens = self.output_lengths[n % len(self.output_lengths)]
+            if self.vertex_instance == VertexInstance.CHAT:
+                messages = [ChatMessage(role="user", content=prompt_text)]
+                return VertexAPIData(instance=ChatCompletionAPIData(messages=messages, max_tokens=max_tokens))
+            return VertexAPIData(instance=TGIGenerateAPIData(prompt=prompt_text, max_tokens=max_tokens))
         elif self.api_config.type == APIType.Pooling:
             length = self.input_lengths[n % len(self.input_lengths)]
             prompt_text = self._generate_exact_length_text(length)
