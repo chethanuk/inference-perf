@@ -39,8 +39,8 @@ _SUMMARY = re.compile(r"\[\d+ bytes, sha256:[0-9a-f]{16}\]")
 
 
 def base64_size(data: str) -> int:
-    """Decoded size in bytes of a base64 payload, computed without decoding it."""
-    return len(data) * 3 // 4 - data[-2:].count("=")
+    """Decoded size in bytes of a base64 payload, or of comma-separated frames, computed without decoding."""
+    return sum(len(frame) * 3 // 4 - frame[-2:].count("=") for frame in data.split(","))
 
 
 def summarize_base64(data: str) -> str:
@@ -53,7 +53,9 @@ def is_image_part(part: Any) -> bool:
     if not isinstance(part, dict):
         return False
     if part.get("type") in ("blob", "uri"):
-        return bool(part.get("modality", "image") == "image")
+        if "modality" not in part:
+            return not str(part.get("mime_type") or "").lower().startswith(("audio/", "video/"))
+        return bool(part["modality"] == "image")
     if part.get("type") == "file":
         # A Chat Completions ``file`` part (e.g. a PDF) has no modality: only an image file counts.
         return bool(part.get("modality") == "image")
@@ -141,9 +143,9 @@ def image_digest(part: Dict[str, Any]) -> str:
 
 
 # Text a tracing tool leaves where it dropped an image: Claude Code's native OTel tool
-# output, and Langfuse's media reference token.
+# output, and Langfuse's media reference token (which names the type of an audio or video clip).
 _IMAGE_PLACEHOLDER = "[image]"
-_LANGFUSE_MEDIA = "@@@langfuseMedia:"
+_LANGFUSE_MEDIA = re.compile(r"@@@langfuseMedia:(?!type=(?i:audio|video)/)")
 
 
 def count_missing_images(value: Any) -> int:
@@ -153,7 +155,7 @@ def count_missing_images(value: Any) -> int:
     Tool-call arguments are skipped, since they are model output rather than content.
     """
     if isinstance(value, str):
-        return 1 if value.strip() == _IMAGE_PLACEHOLDER else value.count(_LANGFUSE_MEDIA)
+        return 1 if value.strip() == _IMAGE_PLACEHOLDER else len(_LANGFUSE_MEDIA.findall(value))
     if isinstance(value, list):
         return sum(count_missing_images(item) for item in value)
     if not isinstance(value, dict):

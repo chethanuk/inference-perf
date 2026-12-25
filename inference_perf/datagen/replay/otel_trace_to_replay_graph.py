@@ -59,7 +59,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from inference_perf.datagen.replay.export_replay_graph_to_dot import export_to_dot
-from inference_perf.apis.image_parts import count_missing_images, is_image_part, to_openai_image
+from inference_perf.apis.image_parts import count_missing_images
+from inference_perf.apis.media_parts import count_missing_media, media_modality, to_openai_media
 from inference_perf.datagen.replay.otel_trace_utils import (
     reconstruct_llm_output,
     reconstruct_llm_input,
@@ -139,25 +140,25 @@ def _coerce_text(value: Any) -> str:
 
 
 def _wire_content(value: Any) -> Any:
-    """Wire ``content`` for a recorded value: its text, or an OpenAI parts list if it holds an image.
+    """Wire ``content`` for a recorded value: its text, or an OpenAI parts list if it holds media.
 
-    Images keep their recorded position among the text parts, so the recorded bytes are
-    sent as images. Parts of another modality are not sent.
+    Images, audio and video keep their recorded position among the text parts. A media part
+    whose bytes are missing, and a file of another kind, is not sent.
     """
-    if not isinstance(value, list) or not any(is_image_part(p) for p in value):
+    if not isinstance(value, list) or not any(media_modality(p) for p in value):
         return _coerce_text(value)
     content: List[Dict[str, Any]] = []
     for part in value:
-        if is_image_part(part):
-            image = to_openai_image(part)
-            if image is not None:
-                content.append(image)
+        if media_modality(part):
+            media = to_openai_media(part)
+            if media is not None:
+                content.append(media)
         elif not (isinstance(part, dict) and part.get("type") in ("blob", "uri", "file")):
             text = _coerce_text([part])
             if text:
                 content.append({"type": "text", "text": text})
-    if not any(p["type"] == "image_url" for p in content):
-        # Every image was missing its bytes: send the text, as for a text-only message.
+    if all(p["type"] == "text" for p in content):
+        # Every media part was missing its bytes: send the text, as for a text-only message.
         return "".join(p["text"] for p in content)
     return content
 
@@ -243,10 +244,10 @@ def _tool_result_messages(responses: List[Dict[str, Any]], leading_text: str = "
 
 
 def _tool_results_in_order(parts: List[Any]) -> List[Dict[str, Any]]:
-    """Tool-result messages for a recorded message whose results sit beside an image.
+    """Tool-result messages for a recorded message whose results sit beside media.
 
-    Each text or image part rides on the tool result recorded just before it (the first
-    result, if it comes first), so an image keeps its recorded position.
+    Each text or media part rides on the tool result recorded just before it (the first
+    result, if it comes first), so media keeps its recorded position.
     """
     responses = [p for p in parts if isinstance(p, dict) and p.get("type") == "tool_call_response"]
     messages = _tool_result_messages(responses)
@@ -257,13 +258,13 @@ def _tool_results_in_order(parts: List[Any]) -> List[Dict[str, Any]]:
             continue
         if part.get("type") == "tool_call_response":
             current += 1
-        elif part.get("type") == "text" or is_image_part(part):
+        elif part.get("type") == "text" or media_modality(part):
             (extras[0][0] if current < 0 else extras[current][1]).append(part)
     for message, (before, after) in zip(messages, extras, strict=True):
         if before or after:
             content = _as_parts(_wire_content(before)) + _as_parts(message["content"]) + _as_parts(_wire_content(after))
-            has_image = any(p["type"] == "image_url" for p in content)
-            message["content"] = content if has_image else "".join(p["text"] for p in content)
+            has_media = any(p["type"] != "text" for p in content)
+            message["content"] = content if has_media else "".join(p["text"] for p in content)
     return messages
 
 
@@ -313,18 +314,18 @@ def _replay_message_to_dict(x: ReplayMessage) -> List[Dict[str, Any]]:
             responses = [p for p in info["parts"] if p.get("type") == "tool_call_response"]
             for part in info["parts"]:
                 part_type = part.get("type")
-                if part_type == "text" or is_image_part(part):
+                if part_type == "text" or media_modality(part):
                     content_parts.append(part)
                 elif part_type == "tool_call":
                     tool_calls.append(_normalize_tool_call(part))
-            has_image = any(is_image_part(p) for p in content_parts)
+            has_media = any(media_modality(p) for p in content_parts)
             if responses:
                 # Parallel tool results expand to one role:tool message each.
-                if has_image:
+                if has_media:
                     return _tool_results_in_order(info["parts"])
                 text = "".join(_coerce_text(p.get("content", "")) for p in content_parts)
                 return _tool_result_messages(responses, leading_text=text)
-            if has_image:
+            if has_media:
                 content: Any = _wire_content(content_parts)
             else:
                 content = "".join(_coerce_text(p.get("content", "")) for p in content_parts)
@@ -350,7 +351,7 @@ def _replay_message_to_dict(x: ReplayMessage) -> List[Dict[str, Any]]:
                 # See the parts-format branch above: parallel tool results expand
                 # to one role:tool message each. Text recorded in the same content
                 # list is carried along rather than dropped.
-                if any(is_image_part(p) for p in content):
+                if any(media_modality(p) for p in content):
                     return _tool_results_in_order(content)
                 sibling_text = "".join(
                     _coerce_text(p.get("content", p.get("text", "")))
@@ -366,7 +367,7 @@ def _replay_message_to_dict(x: ReplayMessage) -> List[Dict[str, Any]]:
             msg["tool_call_id"] = info["tool_call_id"]
         if content is not None:
             # Coerce list-of-blocks content to a string (a parts list when it carries
-            # an image); pass strings through.
+            # media); pass strings through.
             msg["content"] = content if isinstance(content, str) else _wire_content(content)
         elif "tool_calls" not in msg:
             msg["content"] = x.text
@@ -652,13 +653,20 @@ def build_raw_calls(spans: List[Dict[str, Any]], include_errors: bool = False) -
     total_normalized = 0
     missing_images = 0
     calls_missing_images = 0
+    missing_clips = {"audio": 0, "video": 0}
+    calls_missing_clips = {"audio": 0, "video": 0}
     for s in llm_spans:
         attrs = s.get("attributes") or {}
         messages, normalized_count = extract_messages(s)
         total_normalized += normalized_count
-        missing = count_missing_images([m.message_info if isinstance(m, ComplexReplayMessage) else m.text for m in messages])
+        recorded = [m.message_info if isinstance(m, ComplexReplayMessage) else m.text for m in messages]
+        missing = count_missing_images(recorded)
         missing_images += missing
         calls_missing_images += bool(missing)
+        for modality in missing_clips:
+            missing = count_missing_media(recorded, modality)
+            missing_clips[modality] += missing
+            calls_missing_clips[modality] += bool(missing)
         out_message = extract_output_message(s)
         t_start = int(round((parse_iso(s["start_time"]) - t0) * 1000))
         t_end = int(round((parse_iso(s["end_time"]) - t0) * 1000)) if s.get("end_time") else t_start
@@ -722,6 +730,15 @@ def build_raw_calls(spans: List[Dict[str, Any]], include_errors: bool = False) -
             missing_images,
             calls_missing_images,
         )
+    for modality, count in missing_clips.items():
+        if count:
+            logger.warning(
+                "%d %s part(s) in %d call(s) are missing from the trace (redacted, an uploaded file, or not "
+                "valid base64); they are not sent, so those prompts are smaller than recorded",
+                count,
+                modality,
+                calls_missing_clips[modality],
+            )
     return calls, total_normalized
 
 

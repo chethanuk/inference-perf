@@ -429,6 +429,20 @@ replaced by a placeholder (`[image]`, `@@@langfuseMedia:…@@@`, or the
 file (`file_id`). Loading such a trace logs a warning with the number of affected
 images and calls, since those prompts are smaller than recorded.
 
+### Audio and Video
+
+Audio and video in recorded messages and tool results are sent as `input_audio`,
+`audio_url` or `video_url` parts, in the position they were recorded in. Inline audio
+other than WAV or MP3 is sent as an `audio_url` data URL. The request
+metrics report the number of clips and the bytes of each clip held in the trace; a
+clip sent by URL is counted without a size.
+
+The Anthropic Messages API has no audio or video input. For that API type each clip is
+replaced by the text `[audio omitted]` or `[video omitted]`, and a warning is logged.
+
+A clip whose bytes are missing from the trace is not sent. Loading the trace logs a
+warning with the number of affected clips and calls, as for images.
+
 ### Scaling a Small Corpus
 
 For stress testing with a corpus smaller than your target session count, set

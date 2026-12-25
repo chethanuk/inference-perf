@@ -25,6 +25,7 @@ Environment Variables:
     OTEL_TRACE_PER_STAGE: Set to "true" to create one trace per stage instead of per session (default: false)
 """
 
+import hashlib
 import logging
 import os
 from typing import Optional, Dict, Any, Tuple, TYPE_CHECKING, cast
@@ -566,7 +567,8 @@ def summarize_media(value: Any) -> Any:
 
     Span attributes would otherwise carry every image, video and audio clip in full. A
     base64 data URL keeps its ``data:<mime>;base64,`` prefix, followed by
-    ``[<bytes> bytes, sha256:<16 hex>]``; ``input_audio.data`` becomes the summary alone.
+    ``[<bytes> bytes, sha256:<16 hex>]``; ``input_audio.data`` becomes the summary alone. An audio
+    or video clip sent by URL becomes ``[sha256:<16 hex>]``: a signed URL carries a credential.
     """
     if isinstance(value, str):
         data_url = split_data_url(value)
@@ -579,5 +581,11 @@ def summarize_media(value: Any) -> Any:
             if isinstance(audio.get("data"), str):
                 audio["data"] = summarize_base64(audio["data"])
             return {**value, "input_audio": audio}
+        if value.get("type") in ("audio_url", "video_url"):
+            source = value.get(value["type"])
+            url = source.get("url") if isinstance(source, dict) else source
+            if isinstance(url, str) and split_data_url(url) is None:
+                summary = f"[sha256:{hashlib.sha256(url.encode('utf-8', 'replace')).hexdigest()[:16]}]"
+                return {**value, value["type"]: {**source, "url": summary} if isinstance(source, dict) else summary}
         return {key: summarize_media(item) for key, item in value.items()}
     return value
