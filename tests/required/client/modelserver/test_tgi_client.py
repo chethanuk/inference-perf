@@ -16,7 +16,9 @@ TGI's wire format (system_fingerprint, empty request ids, role repeated in every
 streaming delta, flat {"error", "error_type"} body at 422)."""
 
 import json
-from unittest.mock import MagicMock
+from typing import Optional
+from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 from backend_client_suite import (
@@ -29,14 +31,16 @@ from backend_client_suite import (
     BackendClientSuite,
     FakeStreamingResponse,
     FakeUnaryResponse,
+    StubTokenizer,
     make_client,
     make_session,
     recorded_metric,
 )
 
-from inference_perf.apis import StreamedResponseMetrics, TGIGenerateAPIData
+from inference_perf.apis import KServeV2InferAPIData, StreamedResponseMetrics, TGIGenerateAPIData
 from inference_perf.client.modelserver.tgi_client import TGImodelServerClient
 from inference_perf.config import APIConfig, APIType
+from inference_perf.reportgen.base import make_concise_label
 
 BACKEND = Backend(
     client_cls=TGImodelServerClient,
@@ -166,7 +170,7 @@ BACKEND = Backend(
         "object": "list",
         "data": [{"id": MODEL, "object": "model", "created": 0, "owned_by": "meta-llama"}],
     },
-    expected_supported_apis=[APIType.Completion, APIType.Chat, APIType.TGIGenerate],
+    expected_supported_apis=[APIType.Completion, APIType.Chat, APIType.TGIGenerate, APIType.KServeV2Infer],
     expected_metric_filters=[],
     queue_metric_name="tgi_queue_size",
 )
@@ -255,12 +259,112 @@ class TestTGIClient(BackendClientSuite):
         assert len(metric.info.response_metrics.output_token_times) == 8
         assert metric.info.response_metrics.server_usage == {"prompt_tokens": 7, "completion_tokens": 8}
 
+    # A cap of 7 on the request, and a 2-word reply -> POST to the infer route of the served model with max_new_tokens 7,
+    # not the client's default; reported as a cap of 7 and 2 output tokens, with no server counts.
+    @pytest.mark.asyncio
+    async def test_kserve_v2_infer_request(self) -> None:
+        client = make_client(self.backend, APIConfig(type=APIType.KServeV2Infer))
+        assert client.max_completion_tokens != 7
+        raw = list(b" Paris, France")
+        output = {"name": "output", "shape": [1, len(raw)], "datatype": "BYTES", "data": raw}
+        session = await make_session(client, FakeUnaryResponse(json.dumps({"id": "r1", "outputs": [output]})))
+        data = KServeV2InferAPIData(prompt=COMPLETION_PROMPT, max_tokens=7, request_id="r1")
 
-# server.ignore_eos is true by default. With api.type tgi_generate -> one startup warning that TGI cannot
-# generate past the EOS; with completion (TGI's OpenAI route takes ignore_eos) -> none.
-@pytest.mark.parametrize("api_type, warned", [(APIType.TGIGenerate, True), (APIType.Completion, False)])
+        await session.process_request(data, stage_id=0, scheduled_time=0.0)
+
+        assert isinstance(session.session, MagicMock)
+        call = session.session.post.call_args
+        assert call.args[0] == f"{BASE_URI}/v2/models/{quote(MODEL, safe='')}/versions/1/infer"
+        assert json.loads(call.kwargs["data"])["parameters"] == {"max_new_tokens": 7}
+        metric = recorded_metric(client)
+        assert metric.error is None
+        assert metric.max_tokens == 7
+        assert metric.info.response_metrics.output_tokens == 2
+        assert metric.info.response_metrics.server_usage is None
+
+    # A 404, the answer of a TGI built without its kserve feature -> a failed request that names the status.
+    @pytest.mark.asyncio
+    async def test_kserve_v2_infer_route_missing(self) -> None:
+        client = make_client(self.backend, APIConfig(type=APIType.KServeV2Infer))
+        session = await make_session(client, FakeUnaryResponse("404: Not Found", status=404))
+
+        await session.process_request(KServeV2InferAPIData(prompt="hi"), stage_id=0, scheduled_time=0.0)
+
+        error = recorded_metric(client).error
+        assert error is not None
+        assert error.error_type == "HTTP Error 404"
+
+    # A reply whose id or datatype is "connect timeout" -> labelled an invalid response in the report, not a timeout or a
+    # connection error: the label comes from words in the error message.
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply_id, datatype", [("connect timeout", "BYTES"), ("r1", "connect timeout")])
+    async def test_kserve_v2_infer_failure_label(self, reply_id: str, datatype: str) -> None:
+        client = make_client(self.backend, APIConfig(type=APIType.KServeV2Infer))
+        output = {"name": "output", "shape": [1, 1], "datatype": datatype, "data": [97]}
+        session = await make_session(client, FakeUnaryResponse(json.dumps({"id": reply_id, "outputs": [output]})))
+
+        await session.process_request(KServeV2InferAPIData(prompt="hi", request_id="r1"), stage_id=0, scheduled_time=0.0)
+
+        error = recorded_metric(client).error
+        assert error is not None
+        assert make_concise_label(error.error_type, error.error_msg) == "invalidresponseerror"
+
+
+# server.ignore_eos is true by default. With api.type tgi_generate or kserve_v2_infer -> one startup warning that TGI
+# cannot generate past the EOS; with completion (TGI's OpenAI route takes ignore_eos) -> none.
+@pytest.mark.parametrize(
+    "api_type, warned", [(APIType.TGIGenerate, True), (APIType.KServeV2Infer, True), (APIType.Completion, False)]
+)
 def test_ignore_eos_warning_for_tgi_generate(api_type: APIType, warned: bool, caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("WARNING", logger="inference_perf.client.modelserver.tgi_client"):
         make_client(BACKEND, APIConfig(type=api_type))
 
     assert any("has no option to generate past" in r.getMessage() for r in caplog.records) is warned
+
+
+# A client with ignore_eos off, for kserve_v2_infer by default. With no model name, it takes `served`, the one
+# /v1/models lists.
+def _infer_client(
+    model_name: Optional[str] = MODEL, served: str = MODEL, api_type: APIType = APIType.KServeV2Infer
+) -> TGImodelServerClient:
+    openai_client = "inference_perf.client.modelserver.openai_client"
+    with (
+        patch(f"{openai_client}.CustomTokenizer", StubTokenizer),
+        patch(f"{openai_client}.openAIModelServerClient.wait_until_ready"),
+        patch(f"{openai_client}.openAIModelServerClient.get_supported_models", return_value=[{"id": served}]),
+    ):
+        return TGImodelServerClient(
+            metrics_collector=MagicMock(),
+            api_config=APIConfig(type=api_type),
+            uri=BASE_URI,
+            model_name=model_name,
+            tokenizer_config=None,
+            max_tcp_connections=1,
+            additional_filters=[],
+            ignore_eos=False,
+        )
+
+
+# server.ignore_eos false with api.type kserve_v2_infer -> no warning.
+def test_no_ignore_eos_warning_when_it_is_off(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING", logger="inference_perf.client.modelserver.tgi_client"):
+        _infer_client()
+
+    assert not any("has no option to generate past" in r.getMessage() for r in caplog.records)
+
+
+# No server.model_name, and /v1/models lists a name that is no usable path segment -> refused at startup.
+@pytest.mark.parametrize("served", ["", ".", ".."])
+def test_kserve_v2_infer_refuses_a_served_name_it_cannot_route(served: str) -> None:
+    with pytest.raises(ValueError, match="cannot be used in the path of api.type 'kserve_v2_infer'"):
+        _infer_client(model_name=None, served=served)
+
+
+# No server.model_name, and /v1/models lists "org/model" -> used as it is.
+def test_kserve_v2_infer_takes_the_served_name() -> None:
+    assert _infer_client(model_name=None, served="org/model").model_name == "org/model"
+
+
+# The same served name "." with api.type completion, which has no model name in its path -> still accepted.
+def test_other_api_types_take_any_served_name() -> None:
+    assert _infer_client(model_name=None, served=".", api_type=APIType.Completion).model_name == "."

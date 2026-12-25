@@ -17,6 +17,7 @@ from inference_perf.apis import (
     AudioTranscriptionAPIData,
     AudioTranslationAPIData,
     EmbeddingsAPIData,
+    KServeV2InferAPIData,
     VLLMGenerativeScoringAPIData,
     OllamaChatAPIData,
     OllamaGenerateAPIData,
@@ -32,6 +33,7 @@ from inference_perf.config import (
     DataConfig,
     DataGenType,
     EmbeddingsConfig,
+    KServeV2InferConfig,
     VLLMGenerativeScoringConfig,
     RerankConfig,
 )
@@ -134,6 +136,18 @@ def test_mock_datagen_tgi_generate() -> None:
 
     assert isinstance(data, TGIGenerateAPIData)
     assert data.prompt == "1 2 3 1"
+
+
+# api.type kserve_v2_infer with input_name "prompt" -> an infer request with prompt "1 2 3 1" and that option.
+def test_mock_datagen_kserve_v2_infer() -> None:
+    options = KServeV2InferConfig(input_name="prompt")
+    api_config = APIConfig(type=APIType.KServeV2Infer, kserve_v2_infer=options)
+
+    data = next(MockDataGenerator(api_config, DataConfig(type=DataGenType.Mock), None).get_data())
+
+    assert isinstance(data, KServeV2InferAPIData)
+    assert data.prompt == "1 2 3 1"
+    assert data.options == options
 
 
 # api.type pooling -> the first request is a /pooling request with input "mock prompt 1".

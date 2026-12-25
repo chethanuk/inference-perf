@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""In-process stand-in for TGI's native /generate and /generate_stream routes (#996).
+"""In-process stand-in for TGI's native /generate and /generate_stream routes (#996)
+and for the KServe v2 infer route of a TGI built with its kserve feature.
 
 llm-d-inference-sim does not serve these routes, so the e2e tier points
 inference-perf at this instead. Responses take the shapes TGI's router writes
@@ -19,9 +20,12 @@ inference-perf at this instead. Responses take the shapes TGI's router writes
 token, framed ``data: `` as axum 0.7 writes it, with ``generated_text`` and
 ``details`` (including ``input_length``) on the last event and no [DONE];
 /generate returns ``generated_text`` and ``details`` and the prompt count in
-the ``x-prompt-tokens`` header. Every request gets the same scripted tokens,
-stopped at ``length``, and the server records when each request arrived and
-when each event was sent.
+the ``x-prompt-tokens`` header. The infer route (router/src/kserve.rs) takes
+the prompt as one tensor of byte values and returns the text the same way, with
+no token counts. It answers 422 to a body the router's types reject, to data
+that is not UTF-8, and to inputs and outputs that differ in number. Every
+request gets the same scripted tokens, stopped at ``length``, and the server
+records when each request arrived and when each event was sent.
 
 This encodes our reading of TGI's router, not TGI itself.
 """
@@ -50,8 +54,9 @@ class ServedGenerate:
 
 
 class FakeTGIServer:
-    """Serves POST /generate and /generate_stream, and GET /v1/models and
-    /health. Use as an async context manager; ``base_url`` is the server root."""
+    """Serves POST /generate, /generate_stream and
+    /v2/models/{name}/versions/{version}/infer, and GET /v1/models and /health.
+    Use as an async context manager; ``base_url`` is the server root."""
 
     def __init__(self, tokens: List[str], *, delay: float = 0.0, prompt_tokens: int = 4) -> None:
         self.tokens = tokens
@@ -109,12 +114,32 @@ class FakeTGIServer:
         await response.write_eof()
         return response
 
+    async def _infer(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        self.served.append(ServedGenerate(route=request.raw_path, body=body, arrival_time=time.perf_counter()))
+        try:
+            request_id, inputs, outputs = body["id"], body["inputs"], body["outputs"]
+            assert isinstance(request_id, str) and len(inputs) == len(outputs)
+            assert isinstance(body["parameters"]["max_new_tokens"], int)
+            for tensor in inputs:
+                assert isinstance(tensor["name"], str) and isinstance(tensor["datatype"], str)
+                assert all(isinstance(size, int) for size in tensor["shape"])
+                bytes(tensor["data"]).decode("utf-8")
+            names = [output["name"] for output in outputs]
+        except (AssertionError, KeyError, TypeError, ValueError) as e:
+            return web.json_response({"error": f"{type(e).__name__}: {e}"}, status=422)
+        await asyncio.sleep(self.delay * len(self.tokens))
+        data = list("".join(self.tokens).encode("utf-8"))
+        tensors = [{"name": name, "shape": [1, len(data)], "datatype": "BYTES", "data": data} for name in names]
+        return web.json_response({"id": request_id, "outputs": tensors})
+
     async def __aenter__(self) -> "FakeTGIServer":
         app = web.Application()
         app.router.add_get("/v1/models", self._models)
         app.router.add_get("/health", self._health)
         app.router.add_post("/generate", self._generate)
         app.router.add_post("/generate_stream", self._generate_stream)
+        app.router.add_post("/v2/models/{name}/versions/{version}/infer", self._infer)
         self._runner = web.AppRunner(app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)

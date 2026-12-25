@@ -22,6 +22,7 @@ from inference_perf.apis import (
     ChatCompletionAPIData,
     CompletionAPIData,
     EmbeddingsAPIData,
+    KServeV2InferAPIData,
     VLLMGenerativeScoringAPIData,
     LazyLoadInferenceAPIData,
     OllamaChatAPIData,
@@ -40,6 +41,7 @@ from inference_perf.config import (
     DataGenType,
     DistributionType,
     EmbeddingsConfig,
+    KServeV2InferConfig,
     VLLMGenerativeScoringConfig,
     RerankConfig,
 )
@@ -381,6 +383,63 @@ def test_synthetic_datagen_tgi_generate_refuses_empty_inputs() -> None:
         output_distribution=output_distribution,
     )
     assert SyntheticDataGenerator(APIConfig(type=APIType.TGIGenerate), one, DummyCustomTokenizer()).input_lengths.min() == 1
+
+
+# A generator for `api_type` whose input or output lengths follow `spec`, and the other ones are fixed at 7.
+def _generator_with(field: str, spec: Distribution | str, api_type: APIType = APIType.KServeV2Infer) -> SyntheticDataGenerator:
+    seven = Distribution(type=DistributionType.FIXED, min=1, max=10, mean=7, std_dev=0, total_count=3)
+    specs = {"input_distribution": seven, "output_distribution": seven, field: spec}
+    data_config = DataConfig.model_validate({"type": DataGenType.Synthetic, **specs})
+    return SyntheticDataGenerator(APIConfig(type=api_type), data_config, DummyCustomTokenizer(), total_count=3)
+
+
+# A FIXED distribution of this mean, with bounds 1 and 2 that FIXED does not apply.
+def _fixed(mean: float) -> Distribution:
+    return Distribution(type=DistributionType.FIXED, min=1, max=2, mean=mean, std_dev=0, total_count=3)
+
+
+# Fixed 15-token inputs and 7-token outputs, output_name "text" -> an infer request with those lengths and that option.
+def test_synthetic_datagen_kserve_v2_infer() -> None:
+    options = KServeV2InferConfig(output_name="text")
+    generator = _generator_with("input_distribution", _fixed(15))
+    generator.api_config.kserve_v2_infer = options
+
+    data = generator.load_lazy_data(LazyLoadInferenceAPIData(data_index=2))
+
+    assert isinstance(data, KServeV2InferAPIData)
+    assert DummyCustomTokenizer().count_tokens(data.prompt) == 15
+    assert data.max_tokens == 7
+    assert data.options == options
+
+
+# Lengths that are, or can be drawn, below 1 -> refused at startup, naming the side: TGI rejects both, and a request's
+# max_tokens of 0 would silently become the client's default.
+@pytest.mark.parametrize("side", ["input", "output"])
+@pytest.mark.parametrize(
+    "spec, shortest",
+    [
+        pytest.param(_fixed(0.9), 0, id="fixed 0.9"),
+        pytest.param(_fixed(0), 0, id="fixed 0"),
+        pytest.param(_fixed(-1), -1, id="fixed -1"),
+        pytest.param(Distribution(min=0, max=9, mean=5, std_dev=1, total_count=3), 0, id="normal from 0"),
+    ],
+)
+def test_synthetic_datagen_kserve_v2_infer_refuses_lengths_below_one(side: str, spec: Distribution, shortest: int) -> None:
+    with pytest.raises(ValueError, match=rf"Minimum {side} length \({shortest}\) must be at least 1 with api.type: kserve_v2"):
+        _generator_with(f"{side}_distribution", spec)
+
+
+# Fixed lengths of 1 or an expression from 2 with kserve_v2_infer, and lengths from 0 with completion -> accepted.
+@pytest.mark.parametrize(
+    "spec, api_type",
+    [
+        (_fixed(1), APIType.KServeV2Infer),
+        ("floor(Uniform(2, 5))", APIType.KServeV2Infer),
+        (Distribution(min=0, max=9, mean=5, std_dev=1, total_count=3), APIType.Completion),
+    ],
+)
+def test_synthetic_datagen_accepts_other_lengths(spec: Distribution | str, api_type: APIType) -> None:
+    assert len(_generator_with("output_distribution", spec, api_type).output_lengths) == 3
 
 
 # api.type sglang_generate with no output_distribution -> rejected, as for completions: /generate generates.

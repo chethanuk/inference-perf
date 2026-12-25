@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from typing import Generator, List, Optional
-from inference_perf.config import APIConfig, APIType, DataConfig, RerankConfig
+from inference_perf.config import APIConfig, APIType, DataConfig, KServeV2InferConfig, RerankConfig
 from inference_perf.datagen.base import DataGenerator
 from inference_perf.apis import (
     AnthropicMessagesAPIData,
@@ -24,6 +24,7 @@ from inference_perf.apis import (
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
     InferenceAPIData,
+    KServeV2InferAPIData,
     OllamaChatAPIData,
     OllamaGenerateAPIData,
     PoolingAPIData,
@@ -56,6 +57,7 @@ class MockDataGenerator(DataGenerator):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.KServeV2Infer,
         ]
 
     def get_data(self) -> Generator[InferenceAPIData, None, None]:
@@ -122,6 +124,11 @@ class MockDataGenerator(DataGenerator):
             while True:
                 i += 1
                 yield PoolingAPIData(input=f"mock prompt {i}")
+        elif self.api_config.type == APIType.KServeV2Infer:
+            infer_options = self.api_config.kserve_v2_infer or KServeV2InferConfig()
+            while True:
+                i += 1
+                yield KServeV2InferAPIData(prompt=f"1 2 3 {i}", options=infer_options)
         else:
             raise Exception("Unsupported API type")
 

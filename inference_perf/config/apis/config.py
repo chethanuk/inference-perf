@@ -34,6 +34,7 @@ class APIType(Enum):
     VLLMGenerativeScoring = "vllm_generative_scoring"
     TGIGenerate = "tgi_generate"
     Pooling = "pooling"
+    KServeV2Infer = "kserve_v2_infer"
 
 
 class EmbeddingsEncodingFormat(Enum):
@@ -126,6 +127,30 @@ class VLLMGenerativeScoringConfig(StrictBaseModel):
     )
 
 
+class KServeV2InferDatatype(Enum):
+    BYTES = "BYTES"
+    UINT8 = "UINT8"
+
+
+class KServeV2InferConfig(StrictBaseModel):
+    """Request options for the KServe v2 (Open Inference Protocol) infer route (type 'kserve_v2_infer')."""
+
+    input_name: str = Field(default="input", min_length=1, description="Name of the input tensor that carries the prompt.")
+    output_name: str = Field(
+        default="output", min_length=1, description="Name of the output tensor that the generated text is read from."
+    )
+    datatype: KServeV2InferDatatype = Field(
+        default=KServeV2InferDatatype.BYTES,
+        description="Datatype label of the input tensor. With either one, the data is the prompt's UTF-8 bytes, one integer per byte.",
+    )
+
+
+def check_kserve_v2_infer_model_name(name: str) -> None:
+    """Reject a model name that is no usable path segment: a URL drops '.' and '..', and '' leaves it empty."""
+    if name in ("", ".", ".."):
+        raise ValueError(f"model name '{name}' cannot be used in the path of api.type 'kserve_v2_infer'")
+
+
 class AsyncPollingConfig(StrictBaseModel):
     """Experimental polling options for asynchronous 202-Accepted enqueue endpoints."""
 
@@ -169,7 +194,8 @@ class APIConfig(StrictBaseModel):
             "embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
             "until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
             "audio transcription or audio translation, vLLM's /inference/v1/generate with token IDs, "
-            "or TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream)."
+            "TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream), "
+            "or the KServe v2 infer route of a TGI built with its kserve feature (experimental, for the same reason)."
         ),
     )
     streaming: bool = Field(
@@ -208,6 +234,9 @@ class APIConfig(StrictBaseModel):
         default=None,
         description="Generative scoring request options. Required when type is 'vllm_generative_scoring' and only valid then.",
     )
+    kserve_v2_infer: Optional[KServeV2InferConfig] = Field(
+        default=None, description="KServe v2 infer request options. Only valid when type is 'kserve_v2_infer'."
+    )
     session_id_header_key: Optional[str] = Field(
         default=None, description="Header used to send the session ID with each request in multi-turn benchmarks."
     )
@@ -242,6 +271,12 @@ class APIConfig(StrictBaseModel):
             and self.response_format is not None
         ):
             raise ValueError(f"response_format is not supported for the {self.type.value} API")
+        # The KServe v2 infer route answers with one JSON body and has no field for a response_format.
+        if self.type == APIType.KServeV2Infer:
+            if self.streaming:
+                raise ValueError(f"streaming is not supported for the {self.type.value} API")
+            if self.response_format is not None:
+                raise ValueError(f"response_format is not supported for the {self.type.value} API")
         # Ollama's /api routes take structured output as a top-level format field, not as response_format.
         if self.type in (APIType.OllamaGenerate, APIType.OllamaChat) and self.response_format is not None:
             raise ValueError(f"response_format is not supported for the {self.type.value} API")
@@ -265,4 +300,6 @@ class APIConfig(StrictBaseModel):
             raise ValueError("vllm_generative_scoring.label_token_ids is required when type is 'vllm_generative_scoring'")
         if self.type != APIType.VLLMGenerativeScoring and self.vllm_generative_scoring is not None:
             raise ValueError("vllm_generative_scoring options are only valid when type is 'vllm_generative_scoring'")
+        if self.type != APIType.KServeV2Infer and self.kserve_v2_infer is not None:
+            raise ValueError("kserve_v2_infer options are only valid when type is 'kserve_v2_infer'")
         return self

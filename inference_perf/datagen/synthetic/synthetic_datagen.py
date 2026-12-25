@@ -26,6 +26,7 @@ from inference_perf.apis import (
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
     InferenceAPIData,
+    KServeV2InferAPIData,
     LazyLoadInferenceAPIData,
     OllamaChatAPIData,
     OllamaGenerateAPIData,
@@ -35,7 +36,15 @@ from inference_perf.apis import (
     SGLangGenerateAPIData,
     TGIGenerateAPIData,
 )
-from inference_perf.config import APIConfig, APIType, DataConfig, RerankConfig
+from inference_perf.config import (
+    APIConfig,
+    APIType,
+    DataConfig,
+    Distribution,
+    DistributionType,
+    KServeV2InferConfig,
+    RerankConfig,
+)
 from inference_perf.utils.custom_tokenizer import CustomTokenizer
 from ..base import DataGenerator, LazyLoadDataMixin
 from ..datagen_utils import converge_to_exact_length_text, pregenerate_lengths
@@ -103,6 +112,17 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
                 f"Minimum input length ({min_input}) must be at least 1 with api.type: tgi_generate: "
                 "TGI rejects an empty inputs string."
             )
+        if api_config.type == APIType.KServeV2Infer:
+            for field, spec in (("input", input_spec), ("output", output_spec)):
+                if not isinstance(spec, Distribution):
+                    continue  # DataConfig accepts only expressions of at least 1.
+                # The declared minimum, not the lengths drawn, so a config is refused or accepted whatever the seed.
+                shortest = int(spec.mean) if spec.type == DistributionType.FIXED else spec.min
+                if shortest < 1:
+                    raise ValueError(
+                        f"Minimum {field} length ({shortest}) must be at least 1 with api.type: kserve_v2_infer: "
+                        "TGI rejects an empty prompt and a max_new_tokens of 0."
+                    )
         if self.config and self.config.corpus_file_path:
             corpus_path = Path(self.config.corpus_file_path)
         else:
@@ -137,6 +157,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.KServeV2Infer,
         ]
 
     def is_io_distribution_supported(self) -> bool:
@@ -256,6 +277,15 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             prompt_text = self._generate_exact_length_text(length)
             self._log_progress()
             return TGIGenerateAPIData(prompt=prompt_text, max_tokens=self.output_lengths[n % len(self.output_lengths)])
+        elif self.api_config.type == APIType.KServeV2Infer:
+            length = self.input_lengths[n % len(self.input_lengths)]
+            prompt_text = self._generate_exact_length_text(length)
+            self._log_progress()
+            return KServeV2InferAPIData(
+                prompt=prompt_text,
+                max_tokens=self.output_lengths[n % len(self.output_lengths)],
+                options=self.api_config.kserve_v2_infer or KServeV2InferConfig(),
+            )
         elif self.api_config.type == APIType.Pooling:
             length = self.input_lengths[n % len(self.input_lengths)]
             prompt_text = self._generate_exact_length_text(length)
