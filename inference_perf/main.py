@@ -503,6 +503,7 @@ def main_cli() -> None:
                     APIType.AudioTranslation,
                     APIType.VLLMGenerativeScoring,
                     APIType.Pooling,
+                    APIType.CohereEmbed,
                 ):
                     raise Exception(
                         f"{config.data.type.value} data generator requires 'output_distribution' to be configured if no trace config is provided"

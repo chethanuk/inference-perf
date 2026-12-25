@@ -458,7 +458,7 @@ def _build_multipart_form(payload: RequestBody, files: Sequence[MultipartFile]) 
 
 
 def _strip_embeddings_vectors(response_content: str) -> str:
-    """Keep only `model` and `usage` from a successful embeddings or pooling response body.
+    """Keep only `model` and `usage` from a successful embeddings, embed or pooling response body.
 
     The body is stored on every request's metric, and for these APIs it is mostly
     the vectors, which nothing reads. Keeping them grows memory with every request.
@@ -792,6 +792,8 @@ class openAIModelServerClientSession(ModelServerClientSession):
             operation_name = "responses"
         elif self.client.api_config.type == APIType.Embeddings:
             operation_name = "embeddings"
+        elif self.client.api_config.type == APIType.CohereEmbed:
+            operation_name = "embed"
         elif self.client.api_config.type == APIType.Rerank:
             operation_name = "rerank"
         elif self.client.api_config.type == APIType.AudioTranscription:
@@ -1085,7 +1087,7 @@ class openAIModelServerClientSession(ModelServerClientSession):
 
         # Only a successful body is stripped. A failed one is kept whole because it
         # carries the server's error message, including a 200 recorded as a failure.
-        if self.client.api_config.type in (APIType.Embeddings, APIType.Pooling) and error is None:
+        if self.client.api_config.type in (APIType.Embeddings, APIType.Pooling, APIType.CohereEmbed) and error is None:
             response_content = _strip_embeddings_vectors(response_content)
 
         metric = RequestLifecycleMetric(

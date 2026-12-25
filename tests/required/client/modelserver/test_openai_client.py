@@ -34,6 +34,7 @@ from inference_perf.apis import (
     AnthropicMessagesAPIData,
     ChatCompletionAPIData,
     ChatMessage,
+    CohereEmbedAPIData,
     EmbeddingsAPIData,
     ErrorResponseInfo,
     VLLMGenerativeScoringAPIData,
@@ -457,6 +458,32 @@ async def test_embeddings_request_round_trip(mock_client: MagicMock) -> None:
         "model": "embed-model",
         "usage": {"prompt_tokens": 4, "total_tokens": 4},
     }
+
+
+# A /v2/embed reply repeats the text and carries the vectors -> neither is stored, operation "embed", 4 prompt tokens.
+# The same reply without vectors is a failure and is stored whole.
+@pytest.mark.parametrize("vectors", [[[0.1, 0.2]], []], ids=["success", "failure"])
+async def test_cohere_embed_request_round_trip(mock_client: MagicMock, vectors: list[list[float]]) -> None:
+    mock_client.api_config.type = APIType.CohereEmbed
+    mock_client.api_config.session_id_header_key = None
+    mock_client.model_name = "embed-model"
+    meta = {"api_version": {"version": "2"}, "billed_units": {"input_tokens": 4}}
+    body = {"id": "embd-1", "embeddings": {"float": vectors}, "texts": ["hello world"], "meta": meta}
+    resp = MagicMock(status=200, headers={}, text=AsyncMock(return_value=json.dumps(body)), json=AsyncMock(return_value=body))
+    session = openAIModelServerClientSession(mock_client)
+    session.session = MagicMock()
+    session.session.post.return_value.__aenter__ = AsyncMock(return_value=resp)
+    session.session.post.return_value.__aexit__ = AsyncMock(return_value=None)
+
+    await session.process_request(CohereEmbedAPIData(texts=["hello world"]), stage_id=1, scheduled_time=0.0)
+
+    assert session.session.post.call_args.args[0] == "http://test-uri/v2/embed"
+    assert mock_client.otel.trace_llm_request.call_args.kwargs["operation_name"] == "embed"
+    metric = mock_client.metrics_collector.record_metric.call_args[0][0]
+    assert (metric.error is None) == bool(vectors)
+    assert json.loads(metric.response_data) == ({} if vectors else body)
+    if vectors:
+        assert metric.info.request_metrics.text.input_tokens == 4
 
 
 # A /generative_scoring request scoring two items by label token id 9454 -> POST /generative_scoring with

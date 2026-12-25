@@ -20,6 +20,7 @@ from inference_perf.apis import (
     AudioTranslationAPIData,
     ChatCompletionAPIData,
     ChatMessage,
+    CohereEmbedAPIData,
     CompletionAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
@@ -56,6 +57,7 @@ class MockDataGenerator(DataGenerator):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.CohereEmbed,
         ]
 
     def get_data(self) -> Generator[InferenceAPIData, None, None]:
@@ -76,12 +78,16 @@ class MockDataGenerator(DataGenerator):
             while True:
                 i += 1
                 yield ResponsesAPIData(messages=[ChatMessage(role="user", content=f"mock prompt {i}")])
-        elif self.api_config.type == APIType.Embeddings:
+        elif self.api_config.type in (APIType.Embeddings, APIType.CohereEmbed):
             options = self.api_config.embeddings
             batch_size = options.batch_size if options else 1
             while True:
                 i += 1
-                yield EmbeddingsAPIData.from_texts([f"mock prompt {i}-{j}" for j in range(batch_size)], options)
+                texts = [f"mock prompt {i}-{j}" for j in range(batch_size)]
+                if self.api_config.type == APIType.CohereEmbed:
+                    yield CohereEmbedAPIData.from_texts(texts, options)
+                else:
+                    yield EmbeddingsAPIData.from_texts(texts, options)
         elif self.api_config.type == APIType.Rerank:
             rerank_options = self.api_config.rerank
             document_count = (rerank_options or RerankConfig()).document_count

@@ -29,6 +29,7 @@ from .completion import CompletionAPIData
 from .anthropic_messages import AnthropicMessagesAPIData
 from .responses import ResponsesAPIData
 from .embeddings import EmbeddingsAPIData
+from .cohere_embed import CohereEmbedAPIData
 from .rerank import RerankAPIData
 from .sglang_generate import SGLangGenerateAPIData
 from .ollama import OllamaChatAPIData, OllamaGenerateAPIData
@@ -54,6 +55,7 @@ __all__ = [
     "AnthropicMessagesAPIData",
     "ResponsesAPIData",
     "EmbeddingsAPIData",
+    "CohereEmbedAPIData",
     "RerankAPIData",
     "SGLangGenerateAPIData",
     "OllamaGenerateAPIData",

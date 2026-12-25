@@ -16,6 +16,7 @@ import pytest
 from inference_perf.apis import (
     AudioTranscriptionAPIData,
     AudioTranslationAPIData,
+    CohereEmbedAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
     OllamaChatAPIData,
@@ -57,6 +58,13 @@ def test_mock_datagen_embeddings_batch_and_options() -> None:
     assert isinstance(data, EmbeddingsAPIData)
     assert data.input == ["mock prompt 1-0", "mock prompt 1-1", "mock prompt 1-2"]
     assert data.dimensions == 64
+
+
+# A cohere_embed batch of 2 -> two texts in one request, with the configured options.
+def test_mock_datagen_cohere_embed_batch_and_options() -> None:
+    api_config = APIConfig(type=APIType.CohereEmbed, embeddings=EmbeddingsConfig(batch_size=2, input_type="search_query"))
+    data = next(MockDataGenerator(api_config, DataConfig(type=DataGenType.Mock), None).get_data())
+    assert data == CohereEmbedAPIData(texts=["mock prompt 1-0", "mock prompt 1-1"], input_type="search_query")
 
 
 def test_mock_datagen_rerank_default_document_count() -> None:

@@ -157,7 +157,7 @@ def _inputs_per_request(config: Config) -> int:
     """How many inputs one request carries: an embeddings batch, a rerank query and its documents, or a
     generative scoring query and its items."""
     api = config.api
-    if api.type == APIType.Embeddings:
+    if api.type in (APIType.Embeddings, APIType.CohereEmbed):
         return api.embeddings.batch_size if api.embeddings else 1
     if api.type == APIType.Rerank:
         return (api.rerank or RerankConfig()).document_count + 1

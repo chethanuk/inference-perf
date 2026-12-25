@@ -112,6 +112,27 @@ def test_embeddings_options_rejected_for_other_api_types() -> None:
         APIConfig(type=APIType.Completion, embeddings=EmbeddingsConfig(batch_size=8))
 
 
+# A cohere_embed type takes the embeddings options, including input_type.
+def test_cohere_embed_takes_the_embeddings_options() -> None:
+    options = EmbeddingsConfig(batch_size=8, input_type="search_query")
+    assert APIConfig(type=APIType.CohereEmbed, embeddings=options).embeddings == options
+
+
+# input_type for /v1/embeddings, which has no such field, or an empty input_type -> a config error.
+def test_input_type_is_refused_where_it_cannot_be_sent() -> None:
+    with pytest.raises(ValidationError, match="input_type is only valid when type is 'cohere_embed'"):
+        APIConfig(type=APIType.Embeddings, embeddings=EmbeddingsConfig(input_type="search_query"))
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        EmbeddingsConfig(input_type="")
+
+
+# Embedding generates nothing, so streaming and response_format -> a config error.
+@pytest.mark.parametrize("option", [{"streaming": True}, {"response_format": {"type": "json_object"}}])
+def test_cohere_embed_refuses_generation_options(option: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match=f"{next(iter(option))} is not supported for the cohere_embed API"):
+        APIConfig.model_validate({"type": "cohere_embed", **option})
+
+
 def test_rerank_api_type_accepted() -> None:
     cfg = APIConfig(type=APIType.Rerank)
     assert cfg.type == APIType.Rerank
