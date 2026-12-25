@@ -216,7 +216,7 @@ def test_a_data_type_without_configured_lengths_reports_the_sent_mean(data: Dict
         {"server": {**_SERVER, "type": "ollama"}},
         *(
             {"server": _SERVER, "api": {"type": api}}
-            for api in ("anthropic_messages", "ollama_generate", "ollama_chat", "embeddings", "rerank")
+            for api in ("anthropic_messages", "cohere_chat", "ollama_generate", "ollama_chat", "embeddings", "rerank")
         ),
     ],
     ids=[
@@ -224,6 +224,7 @@ def test_a_data_type_without_configured_lengths_reports_the_sent_mean(data: Dict
         "no server",
         "ollama server",
         "anthropic_messages",
+        "cohere_chat",
         "ollama_generate",
         "ollama_chat",
         "embeddings",

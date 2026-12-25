@@ -22,6 +22,7 @@ import numpy as np
 from inference_perf.apis import (
     ChatCompletionAPIData,
     ChatMessage,
+    CohereChatAPIData,
     CompletionAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
@@ -129,6 +130,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             APIType.Completion,
             APIType.Chat,
             APIType.Responses,
+            APIType.CohereChat,
             APIType.Embeddings,
             APIType.Rerank,
             APIType.SGLangGenerate,
@@ -230,6 +232,14 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             prompt_text = self._generate_exact_length_text(length)
             self._log_progress()
             return ResponsesAPIData(
+                messages=[ChatMessage(role="user", content=prompt_text)],
+                max_tokens=self.output_lengths[n % len(self.output_lengths)],
+            )
+        elif self.api_config.type == APIType.CohereChat:
+            length = self.input_lengths[n % len(self.input_lengths)]
+            prompt_text = self._generate_exact_length_text(length)
+            self._log_progress()
+            return CohereChatAPIData(
                 messages=[ChatMessage(role="user", content=prompt_text)],
                 max_tokens=self.output_lengths[n % len(self.output_lengths)],
             )

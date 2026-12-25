@@ -23,6 +23,7 @@ class APIType(Enum):
     Chat = "chat"
     AnthropicMessages = "anthropic_messages"
     Responses = "responses"
+    CohereChat = "cohere_chat"
     Embeddings = "embeddings"
     Rerank = "rerank"
     SGLangGenerate = "sglang_generate"
@@ -166,8 +167,8 @@ class APIConfig(StrictBaseModel):
         default=APIType.Completion,
         description=(
             "API endpoint to benchmark: text completion, chat completion, Anthropic messages, Responses (stateless), "
-            "embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
-            "until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
+            "Cohere v2 chat on vLLM, embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling "
+            "(experimental: its output fields may change until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
             "audio transcription or audio translation, vLLM's /inference/v1/generate with token IDs, "
             "or TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream)."
         ),
@@ -248,6 +249,8 @@ class APIConfig(StrictBaseModel):
         # /v1/responses takes structured output as text.format, which is not mapped yet.
         if self.type == APIType.Responses and self.response_format is not None:
             raise ValueError("response_format is not supported for the responses API")
+        if self.type == APIType.CohereChat and self.response_format is not None:
+            raise ValueError("response_format is not supported for the cohere_chat API")
         if self.return_token_ids:
             if self.type not in (APIType.Chat, APIType.Completion):
                 raise ValueError(f"return_token_ids is not supported for the {self.type.value} API")

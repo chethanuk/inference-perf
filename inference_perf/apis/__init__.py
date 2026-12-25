@@ -25,6 +25,7 @@ from .base import (
 )
 from .audio import AudioTranscriptionAPIData, AudioTranslationAPIData
 from .chat import ChatCompletionAPIData, ChatMessage
+from .cohere_chat import CohereChatAPIData
 from .completion import CompletionAPIData
 from .anthropic_messages import AnthropicMessagesAPIData
 from .responses import ResponsesAPIData
@@ -49,6 +50,7 @@ __all__ = [
     "AudioTranslationAPIData",
     "ChatCompletionAPIData",
     "ChatMessage",
+    "CohereChatAPIData",
     "CompletionAPIData",
     "ResponseMetrics",
     "AnthropicMessagesAPIData",

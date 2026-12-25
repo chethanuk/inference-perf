@@ -73,6 +73,7 @@ class vLLMModelServerClient(openAIModelServerClient):
             APIType.Chat,
             APIType.AnthropicMessages,
             APIType.Responses,
+            APIType.CohereChat,
             APIType.Embeddings,
             APIType.Rerank,
             APIType.AudioTranscription,

@@ -208,14 +208,17 @@ async def test_otel_records_output_from_sse_response(mock_client: MagicMock, moc
     assert response_info["finish_reason"] == "length"
 
 
-# A Responses request with tracing on -> the span is a "responses" operation and its output text is the
-# text process_response kept, since Responses events carry no chat choices to read it from.
+# A Responses or Cohere chat request with tracing on -> the span is a "responses" or "cohere.chat" operation and its
+# output text is the text process_response kept, since neither type's events carry chat choices to read it from.
 @pytest.mark.asyncio
-async def test_otel_records_responses_operation_and_output(mock_client: MagicMock, mock_data: MagicMock) -> None:
+@pytest.mark.parametrize("api_type, operation", [(APIType.Responses, "responses"), (APIType.CohereChat, "cohere.chat")])
+async def test_otel_records_responses_operation_and_output(
+    mock_client: MagicMock, mock_data: MagicMock, api_type: APIType, operation: str
+) -> None:
     from contextlib import contextmanager
 
     mock_client.api_config.streaming = True
-    mock_client.api_config.type = APIType.Responses
+    mock_client.api_config.type = api_type
     mock_client.api_key = None
     mock_client.model_name = "test-model"
     mock_client.max_completion_tokens = 30
@@ -251,7 +254,7 @@ async def test_otel_records_responses_operation_and_output(mock_client: MagicMoc
 
     await session.process_request(mock_data, stage_id=1, scheduled_time=0.0)
 
-    assert trace_kwargs["operation_name"] == "responses"
+    assert trace_kwargs["operation_name"] == operation
     response_info = mock_client.otel.record_response_metrics.call_args[1]["response_info"]
     assert response_info["output_text"] == "Hello world"
 

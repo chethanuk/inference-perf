@@ -27,7 +27,13 @@ from unittest.mock import Mock
 import ijson
 import pytest
 
-from inference_perf.apis import AnthropicMessagesAPIData, ChatCompletionAPIData, CompletionAPIData, ResponsesAPIData
+from inference_perf.apis import (
+    AnthropicMessagesAPIData,
+    ChatCompletionAPIData,
+    CompletionAPIData,
+    CohereChatAPIData,
+    ResponsesAPIData,
+)
 from inference_perf.config import APIConfig, APIType, DataConfig, Distribution
 from inference_perf.datagen.dataset import hf_sharegpt_datagen as sharegpt
 
@@ -325,3 +331,21 @@ def test_responses_requests_keep_chat_filtering_and_order(tmp_path: Path) -> Non
         "prime",
         "hello",
     ]
+
+
+# api.type cohere_chat -> a kept conversation becomes a Cohere chat request with its first message.
+def test_cohere_chat_requests_come_from_the_chat_conversations(tmp_path: Path) -> None:
+    path = tmp_path / "rows.json"
+    path.write_text(json.dumps([conversation("prime"), {}, conversation("hello")]))
+    tokenizer = Mock()
+    tokenizer.get_tokenizer.return_value.encode.side_effect = lambda text: list(text)
+    tokenizer.count_tokens.side_effect = len
+    config = DataConfig(
+        path=str(path), input_distribution=Distribution(min=4, max=6), output_distribution=Distribution(min=4, max=6)
+    )
+    generator = sharegpt.HFShareGPTDataGenerator(APIConfig(type=APIType.CohereChat), config, tokenizer)
+
+    request = next(generator.get_data())
+
+    assert isinstance(request, CohereChatAPIData)
+    assert request.messages[0].content == "hello"

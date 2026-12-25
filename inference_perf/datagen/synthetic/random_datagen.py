@@ -20,6 +20,7 @@ import numpy as np
 from inference_perf.apis import (
     ChatCompletionAPIData,
     ChatMessage,
+    CohereChatAPIData,
     CompletionAPIData,
     InferenceAPIData,
     LazyLoadInferenceAPIData,
@@ -99,7 +100,7 @@ class RandomDataGenerator(DataGenerator, LazyLoadDataMixin):
 
         self.wrap_fn: Optional[Callable[[str], str]] = None
         if config.use_chat_template:
-            if api_config.type in (APIType.Chat, APIType.Responses):
+            if api_config.type in (APIType.Chat, APIType.Responses, APIType.CohereChat):
                 raise ValueError(
                     f"data.use_chat_template cannot be combined with api.type: {api_config.type.value}. "
                     f"The {api_config.type.value} endpoint applies its chat template to the messages it receives; "
@@ -156,7 +157,7 @@ class RandomDataGenerator(DataGenerator, LazyLoadDataMixin):
         return int(self.input_lengths.min())
 
     def get_supported_apis(self) -> List[APIType]:
-        return [APIType.Completion, APIType.Chat, APIType.VLLMGenerate, APIType.Responses]
+        return [APIType.Completion, APIType.Chat, APIType.VLLMGenerate, APIType.Responses, APIType.CohereChat]
 
     def is_io_distribution_supported(self) -> bool:
         return True
@@ -202,13 +203,20 @@ class RandomDataGenerator(DataGenerator, LazyLoadDataMixin):
                 messages=[ChatMessage(role="user", content=text)],
                 max_tokens=self.output_lengths[n % len(self.output_lengths)],
             )
+        elif self.api_config.type == APIType.CohereChat:
+            length = self.input_lengths[n % len(self.input_lengths)]
+            text = self._generate_exact_length_text(length)
+            return CohereChatAPIData(
+                messages=[ChatMessage(role="user", content=text)],
+                max_tokens=self.output_lengths[n % len(self.output_lengths)],
+            )
         else:
             raise Exception("Unsupported API type")
 
     def get_data(self) -> Generator[InferenceAPIData, None, None]:
         if self.api_config.type not in self.get_supported_apis():
             raise Exception(
-                f"Unsupported API type: {self.api_config}. RandomDataGenerator only supports Completion, Chat, VLLMGenerate and Responses."
+                f"Unsupported API type: {self.api_config}. RandomDataGenerator only supports Completion, Chat, VLLMGenerate, Responses and CohereChat."
             )
 
         i = 0

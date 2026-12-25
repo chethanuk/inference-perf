@@ -28,6 +28,7 @@ from inference_perf.apis import (
     OllamaGenerateAPIData,
     PoolingAPIData,
     RerankAPIData,
+    CohereChatAPIData,
     ResponsesAPIData,
     SGLangGenerateAPIData,
     TGIGenerateAPIData,
@@ -519,3 +520,25 @@ async def test_synthetic_datagen_responses_yields_responses_data() -> None:
         assert body["store"] is False
 
     assert generator._materialized_count == 5
+
+
+# api.type cohere_chat with five synthetic prompts -> /cohere/v2/chat requests with one user message each, of the
+# sampled input length, and the sampled output length as max_tokens.
+async def test_synthetic_datagen_cohere_chat_yields_cohere_chat_data() -> None:
+    data_config = DataConfig(
+        type=DataGenType.Synthetic,
+        input_distribution=Distribution(min=10, max=20, mean=15, std_dev=2, total_count=5),
+        output_distribution=Distribution(min=5, max=10, mean=7, std_dev=1, total_count=5),
+    )
+    tokenizer = DummyCustomTokenizer()
+    generator = SyntheticDataGenerator(APIConfig(type=APIType.CohereChat), data_config, tokenizer)
+
+    for i, lazy_data in enumerate(islice(generator.get_data(), 5)):
+        assert isinstance(lazy_data, LazyLoadInferenceAPIData)
+        data = generator.load_lazy_data(lazy_data)
+
+        assert isinstance(data, CohereChatAPIData)
+        assert isinstance(data.messages[0].content, str)
+        assert tokenizer.count_tokens(data.messages[0].content) == generator.input_lengths[i]
+        body = await data.to_request_body(effective_model_name="m", max_tokens=999, ignore_eos=False, streaming=True)
+        assert body["max_tokens"] == generator.output_lengths[i]
