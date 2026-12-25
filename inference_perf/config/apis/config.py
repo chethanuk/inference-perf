@@ -34,6 +34,7 @@ class APIType(Enum):
     VLLMGenerativeScoring = "vllm_generative_scoring"
     TGIGenerate = "tgi_generate"
     Pooling = "pooling"
+    CohereEmbed = "cohere_embed"
 
 
 class EmbeddingsEncodingFormat(Enum):
@@ -75,7 +76,7 @@ class ResponseFormat(StrictBaseModel):
 
 
 class EmbeddingsConfig(StrictBaseModel):
-    """Request options for the embeddings API (type 'embeddings')."""
+    """Request options for the embeddings APIs (types 'embeddings' and 'cohere_embed')."""
 
     batch_size: int = Field(default=1, ge=1, description="Number of input strings sent in each embeddings request.")
     dimensions: Optional[int] = Field(
@@ -83,6 +84,11 @@ class EmbeddingsConfig(StrictBaseModel):
     )
     encoding_format: Optional[EmbeddingsEncodingFormat] = Field(
         default=None, description="Format of the returned embeddings: 'float' or 'base64'. Unset uses the server's default."
+    )
+    input_type: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        description="What the texts are for, such as 'search_query' or 'search_document'. Only valid when type is 'cohere_embed'; the model decides which values it accepts.",
     )
 
 
@@ -155,7 +161,13 @@ class AsyncPollingConfig(StrictBaseModel):
 
 # API types that return a single JSON body with no generated text, and so can
 # neither stream nor constrain output to a schema.
-_NO_GENERATION_API_TYPES = (APIType.Embeddings, APIType.Rerank, APIType.VLLMGenerativeScoring, APIType.Pooling)
+_NO_GENERATION_API_TYPES = (
+    APIType.Embeddings,
+    APIType.Rerank,
+    APIType.VLLMGenerativeScoring,
+    APIType.Pooling,
+    APIType.CohereEmbed,
+)
 # Audio multipart endpoints: non-streaming in v1, and OpenAI's audio
 # response_format is a format string rather than a JSON-schema object.
 _AUDIO_API_TYPES = (APIType.AudioTranscription, APIType.AudioTranslation)
@@ -166,7 +178,7 @@ class APIConfig(StrictBaseModel):
         default=APIType.Completion,
         description=(
             "API endpoint to benchmark: text completion, chat completion, Anthropic messages, Responses (stateless), "
-            "embeddings, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
+            "embeddings, Cohere's v2 embed, rerank, vLLM's /generative_scoring, vLLM's /pooling (experimental: its output fields may change "
             "until #1219 settles), SGLang's native /generate, Ollama's native /api/generate or /api/chat, "
             "audio transcription or audio translation, vLLM's /inference/v1/generate with token IDs, "
             "or TGI's native /generate and /generate_stream (experimental: TGI is in maintenance mode upstream)."
@@ -199,7 +211,7 @@ class APIConfig(StrictBaseModel):
         default=None, description="Structured output settings sent as the 'response_format' request parameter."
     )
     embeddings: Optional[EmbeddingsConfig] = Field(
-        default=None, description="Embeddings request options. Only valid when type is 'embeddings'."
+        default=None, description="Embeddings request options. Only valid when type is 'embeddings' or 'cohere_embed'."
     )
     rerank: Optional[RerankConfig] = Field(
         default=None, description="Rerank request options. Only valid when type is 'rerank'."
@@ -256,8 +268,11 @@ class APIConfig(StrictBaseModel):
                 raise ValueError("return_token_ids requires streaming")
         if self.async_polling is not None and self.streaming:
             raise ValueError("streaming is not supported when async_polling is configured")
-        if self.type != APIType.Embeddings and self.embeddings is not None:
-            raise ValueError("embeddings options are only valid when type is 'embeddings'")
+        if self.type not in (APIType.Embeddings, APIType.CohereEmbed) and self.embeddings is not None:
+            raise ValueError("embeddings options are only valid when type is 'embeddings' or 'cohere_embed'")
+        # /v1/embeddings has no such field, so the option would be dropped without a word.
+        if self.type == APIType.Embeddings and self.embeddings is not None and self.embeddings.input_type is not None:
+            raise ValueError("embeddings.input_type is only valid when type is 'cohere_embed'")
         if self.type != APIType.Rerank and self.rerank is not None:
             raise ValueError("rerank options are only valid when type is 'rerank'")
         # /generative_scoring rejects a request without label_token_ids, and no default fits every model.

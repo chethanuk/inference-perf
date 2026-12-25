@@ -34,20 +34,24 @@ from inference_perf.apis import (
     AnthropicMessagesAPIData,
     ChatCompletionAPIData,
     ChatMessage,
+    CohereEmbedAPIData,
     EmbeddingsAPIData,
     ErrorResponseInfo,
     VLLMGenerativeScoringAPIData,
+    InferenceAPIData,
     InferenceInfo,
     PoolingAPIData,
     PoolingResponseMetrics,
+    RequestLifecycleMetric,
     RerankAPIData,
     SessionLifecycleMetric,
     StreamedResponseMetrics,
 )
 from inference_perf.apis.anthropic_messages import ANTHROPIC_VERSION
 from inference_perf.apis.base import STAGE_TEARDOWN_CANCELLED_ERROR_TYPE
-from inference_perf.config import APIConfig, APIType
+from inference_perf.config import APIConfig, APIType, AsyncPollingConfig
 from inference_perf.payloads import RequestMetrics, Text
+from inference_perf.reportgen.base import summarize_requests
 
 
 @pytest.fixture
@@ -457,6 +461,173 @@ async def test_embeddings_request_round_trip(mock_client: MagicMock) -> None:
         "model": "embed-model",
         "usage": {"prompt_tokens": 4, "total_tokens": 4},
     }
+
+
+# Bytes of one HTTP reply with a JSON content type: _http(200, b"{}") -> b"HTTP/1.1 200 X\r\n...\r\n\r\n{}".
+def _http(status: int, body: bytes, headers: bytes = b"") -> bytes:
+    size = b"" if b"Transfer-Encoding" in headers else b"Content-Length: %d\r\n" % len(body)
+    return b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\n%s%s\r\n%s" % (status, headers, size, body)
+
+
+# Send one request through a real session to a local socket that answers each connection with the next of `replies` ->
+# (paths asked for, the recorded metric, the keyword arguments for the span). A fake server, not a real engine.
+async def _send_to_raw_server(
+    client: MagicMock, api_config: APIConfig, data: InferenceAPIData, replies: list[bytes]
+) -> tuple[list[str], RequestLifecycleMetric, dict[str, object]]:
+    paths: list[str] = []
+
+    # Read one request, then write the next reply as it is and close.
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        paths.append(head.split()[1].decode())
+        writer.write(replies[len(paths) - 1])
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    client.uri = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    client.api_config = api_config
+    client.api_key = client.timeout = None
+    client.max_tcp_connections = 1
+    client.model_name = "embed-model"
+    client.tokenizer.count_tokens = MagicMock(return_value=2)
+    session = openAIModelServerClientSession(client)
+    try:
+        await session.process_request(data, stage_id=1, scheduled_time=0.0)
+    finally:
+        await session.close()
+        server.close()
+    metric = client.metrics_collector.record_metric.call_args[0][0]
+    assert isinstance(metric, RequestLifecycleMetric)
+    return paths, metric, client.otel.record_response_metrics.call_args.kwargs
+
+
+NO_RESULT = "the server did not return a result"
+CHUNKED = b"Transfer-Encoding: chunked\r\n"
+
+
+# Each /v2/embed reply holds "secret" -> it is in no metric, span or log. A good one has operation "embed" and 4 prompt
+# tokens; a bad one is a failure with its status or type and a fixed reason.
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (
+            _http(200, b'{"id": "secret", "embeddings": {"float": [[0.1]]}, "meta": {"billed_units": {"input_tokens": 4}}}'),
+            None,
+        ),
+        (_http(200, b'{"error": "secret"}'), ("InBandError", "200 response with an error body")),
+        (
+            _http(200, b'{"embeddings": {"secret": []}}'),
+            ("InvalidResponseError", "200 response without one embedding per text"),
+        ),
+        (_http(200, b'["secret"]'), ("InvalidResponseError", "200 response without one embedding per text")),
+        (_http(200, b"secret"), ("InvalidResponseError", "200 response that is not JSON")),
+        (_http(200, b"secret\xff"), ("UnicodeDecodeError", NO_RESULT)),
+        (_http(200, b"secret", b"Content-Encoding: gzip\r\n"), ("ClientPayloadError", NO_RESULT)),
+        (_http(200, b"secret\r\n", CHUNKED), ("ClientResponseError", NO_RESULT)),
+        (_http(400, b'{"error": {"message": "secret"}}'), ("HTTP Error 400", NO_RESULT)),
+        (_http(500, b"secret"), ("HTTP Error 500", NO_RESULT)),
+        (_http(500, b"secret\r\n", CHUNKED), ("ClientResponseError", NO_RESULT)),
+        (b"secret\r\n\r\n", ("ClientResponseError", NO_RESULT)),
+        (b"HTTP/1.1 200 OK\r\nX-Text: secret\r\n", ("ServerDisconnectedError", NO_RESULT)),
+    ],
+    ids=[
+        "success",
+        "error in a 200",
+        "wrong count",
+        "not an object",
+        "malformed",
+        "not utf-8",
+        "not gzip",
+        "bad chunk in a 200",
+        "400",
+        "500",
+        "bad chunk in a 500",
+        "bad status line",
+        "cut in the headers",
+    ],
+)
+async def test_cohere_embed_reply_is_never_kept(
+    mock_client: MagicMock, caplog: pytest.LogCaptureFixture, reply: bytes, error: tuple[str, str] | None
+) -> None:
+    data = CohereEmbedAPIData(texts=["hello world"])
+
+    paths, metric, span = await _send_to_raw_server(mock_client, APIConfig(type=APIType.CohereEmbed), data, [reply])
+
+    assert paths == ["/v2/embed"]
+    assert mock_client.otel.trace_llm_request.call_args.kwargs["operation_name"] == "embed"
+    assert metric.error == (None if error is None else ErrorResponseInfo(error_type=error[0], error_msg=error[1]))
+    if error is None:
+        assert metric.info.request_metrics.text.input_tokens == 4
+    assert span["error"] == (None if error is None else error[1])
+    assert "secret" not in f"{metric!r} {span} {caplog.text}"
+
+
+# With async polling, a 202 and then a poll reply that holds "secret" -> the same: the status or type and a fixed reason,
+# and "secret" in no metric, span or log. A 202 without a request id is not polled.
+@pytest.mark.parametrize(
+    ("replies", "error"),
+    [
+        ([_http(202, b'{"note": "secret"}')], ("InvalidEnqueueResponse", NO_RESULT)),
+        ([_http(202, b'{"id": "7"}'), _http(500, b"secret")], ("HTTP Error 500", NO_RESULT)),
+        ([_http(202, b'{"id": "7"}'), _http(200, b'{"error": "secret"}')], ("InBandError", "200 response with an error body")),
+        ([_http(202, b'{"id": "7"}'), _http(200, b"secret\r\n", CHUNKED)], ("ClientResponseError", NO_RESULT)),
+    ],
+    ids=["202 without an id", "500", "error in a 200", "bad chunk"],
+)
+async def test_cohere_embed_polled_reply_is_never_kept(
+    mock_client: MagicMock, caplog: pytest.LogCaptureFixture, replies: list[bytes], error: tuple[str, str]
+) -> None:
+    config = APIConfig(type=APIType.CohereEmbed, async_polling=AsyncPollingConfig(poll_interval_sec=0.005))
+
+    paths, metric, span = await _send_to_raw_server(mock_client, config, CohereEmbedAPIData(texts=["hello world"]), replies)
+
+    assert len(paths) == len(replies)
+    assert metric.error == ErrorResponseInfo(error_type=error[0], error_msg=error[1])
+    assert span["error"] == error[1]
+    assert "secret" not in f"{metric!r} {span} {caplog.text}"
+
+
+# A 500 with body "why" for type embeddings -> the metric and the span still carry the server's text.
+async def test_embeddings_failure_keeps_the_server_text(mock_client: MagicMock) -> None:
+    config = APIConfig(type=APIType.Embeddings)
+
+    _, metric, span = await _send_to_raw_server(mock_client, config, EmbeddingsAPIData(input="hi"), [_http(500, b"why")])
+
+    assert metric.error == ErrorResponseInfo(error_type="HTTP Error 500", error_msg="why")
+    assert (metric.response_data, span["error"]) == ("why", "why")
+
+
+# A good reply whose billed input_tokens is not a count -> a success in the report with the client's own count of 2 per
+# request, and no server usage. The last case, 0, is a count and is reported as 0.
+@pytest.mark.parametrize(
+    ("meta", "tokens"),
+    [
+        ({"billed_units": {"input_tokens": {"total": 7}}}, 2),
+        ({"billed_units": {"input_tokens": "7"}}, 2),
+        ({"billed_units": {"input_tokens": -1}}, 2),
+        ({"billed_units": {"input_tokens": True}}, 2),
+        ({"billed_units": {"input_tokens": 7.5}}, 2),
+        ({"billed_units": {"input_tokens": None}}, 2),
+        ({"billed_units": [7]}, 2),
+        ({}, 2),
+        ("7", 2),
+        ({"billed_units": {"input_tokens": 0}}, 0),
+    ],
+    ids=["nested", "string", "negative", "bool", "fraction", "null", "list", "missing", "meta is a string", "zero"],
+)
+async def test_cohere_embed_bad_token_count_in_the_report(mock_client: MagicMock, meta: object, tokens: int) -> None:
+    body = json.dumps({"embeddings": {"float": [[0.1]]}, "meta": meta}).encode()
+    data = CohereEmbedAPIData(texts=["hello world"])
+
+    _, metric, _ = await _send_to_raw_server(mock_client, APIConfig(type=APIType.CohereEmbed), data, [_http(200, body)])
+    report = summarize_requests([metric], [50]).model_dump()
+
+    assert (report["successes"]["count"], report["failures"]["count"]) == (1, 0)
+    assert report["successes"]["prompt_tokens"]["total"] == tokens
+    assert report["successes"]["client_fallback_requests"]["prompt"] == (0 if tokens == 0 else 1)
+    assert metric.info.response_metrics is not None
+    assert metric.info.response_metrics.server_usage == ({"prompt_tokens": 0} if tokens == 0 else None)
 
 
 # A /generative_scoring request scoring two items by label token id 9454 -> POST /generative_scoring with

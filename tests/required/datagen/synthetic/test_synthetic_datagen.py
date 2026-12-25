@@ -21,6 +21,7 @@ import pytest
 from inference_perf.apis import (
     ChatCompletionAPIData,
     CompletionAPIData,
+    CohereEmbedAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
     LazyLoadInferenceAPIData,
@@ -197,6 +198,24 @@ def test_synthetic_datagen_embeddings_batches_without_output_distribution() -> N
     assert isinstance(data, EmbeddingsAPIData)
     assert isinstance(data.input, list)
     assert [tokenizer.count_tokens(text) for text in data.input] == list(generator.input_lengths[4:8])
+
+
+# A cohere_embed batch of 4 with no output_distribution -> request 1 holds texts of the 5th to 8th sampled lengths.
+def test_synthetic_datagen_cohere_embed_batches_without_output_distribution() -> None:
+    api_config = APIConfig(type=APIType.CohereEmbed, embeddings=EmbeddingsConfig(batch_size=4, input_type="search_query"))
+    data_config = DataConfig(
+        type=DataGenType.Synthetic,
+        input_distribution=Distribution(min=10, max=20, mean=15, std_dev=2, total_count=5),
+    )
+    tokenizer = DummyCustomTokenizer()
+
+    generator = SyntheticDataGenerator(api_config, data_config, tokenizer)
+
+    assert len(generator.input_lengths) == 5 * 4
+    data = generator.load_lazy_data(LazyLoadInferenceAPIData(data_index=1))
+    assert isinstance(data, CohereEmbedAPIData)
+    assert data.input_type == "search_query"
+    assert [tokenizer.count_tokens(text) for text in data.texts] == list(generator.input_lengths[4:8])
 
 
 def test_synthetic_datagen_rerank_batches_without_output_distribution() -> None:

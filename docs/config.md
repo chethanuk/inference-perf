@@ -30,7 +30,7 @@ Controls the API interaction behavior. If SLO headers are present, each request 
 
 ```yaml
 api:
-  type: completion             # API type (completion|chat|anthropic_messages|responses|embeddings|rerank|sglang_generate|ollama_generate|ollama_chat|audio_transcription|audio_translation|tgi_generate|vllm_generative_scoring|pooling|vllm_generate)
+  type: completion             # API type (completion|chat|anthropic_messages|responses|embeddings|rerank|sglang_generate|ollama_generate|ollama_chat|audio_transcription|audio_translation|tgi_generate|vllm_generative_scoring|pooling|cohere_embed|vllm_generate)
   streaming: true             # Enable streaming for TTFT, ITL, and TPOT metrics
   headers:                     # Optional custom HTTP headers
     x-inference-model: llama
@@ -62,6 +62,22 @@ api:
     encoding_format: float     # Optional: float|base64; default is the server's
 ```
 
+With `type: cohere_embed`, requests go to `/v2/embed`, Cohere's embed API, which vLLM also serves. It takes the same `embeddings` options, has the same limits and adds one option, `input_type`:
+
+```yaml
+api:
+  type: cohere_embed
+  embeddings:
+    batch_size: 16             # Texts per request (default: 1)
+    dimensions: 512            # Optional; sent as output_dimension
+    encoding_format: float     # Optional: float|base64; sent as embedding_types
+    input_type: search_query   # Optional; the model decides which values it accepts
+```
+
+The prompt token count comes from `meta.billed_units.input_tokens` in the reply, or from the client's tokenizer when the reply has no count. By default vLLM cuts a text that is longer than the model's limit and returns no error, so the server's count can be below the configured input length.
+
+No part of a `/v2/embed` reply is kept, because it repeats the texts and carries the vectors. A failed request is reported with its HTTP status or error type and a fixed reason, so the server's own error text is not shown in the reports, the logs or the traces.
+
 With `type: rerank`, requests go to `/v1/rerank` by default. A rerank request scores a query against a list of documents and generates no tokens, so `streaming` and `response_format` are not supported and TTFT, TPOT, ITL and NTPOT are not reported. There is no single rerank wire format across vendors, so the route and request field names are configurable under `rerank`:
 
 ```yaml
@@ -74,6 +90,8 @@ api:
     documents_field: documents # Optional request field name for the documents list
     top_n: 5                   # Optional; ask the server to return only the top N results
 ```
+
+vLLM's Cohere rerank route needs only `route: /v2/rerank`. Its request and response are the same as on `/v1/rerank`.
 
 With `type: vllm_generative_scoring`, requests go to vLLM's `/generative_scoring` route, which scores a query against a list of items with a generative model: one prompt per item, the query followed by the item, and per item the next-token probability of the first label token id. The response is one score per item and no text, so `streaming` and `response_format` are not supported and TTFT, TPOT and ITL are not reported. vLLM counts each item's decode step as one completion token, and `usage` is reported as sent. NTPOT is not reported while `report.request_lifecycle.use_server_output_tokens` is `false` (the default). With it `true`, the server's count is the output, so NTPOT is the request latency divided by the items scored, and the output token rates, `ntpot` goodput and the BR v0.2 `output_length` count scored items too. The label token ids depend on the model's vocabulary and have no default, so the options are required:
 

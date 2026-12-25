@@ -22,6 +22,7 @@ import numpy as np
 from inference_perf.apis import (
     ChatCompletionAPIData,
     ChatMessage,
+    CohereEmbedAPIData,
     CompletionAPIData,
     EmbeddingsAPIData,
     VLLMGenerativeScoringAPIData,
@@ -66,7 +67,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
         input_spec = config.input_distribution
         output_spec = config.output_distribution
         # Embeddings, rerank, generative scoring and pooling requests generate no output, so they take no output lengths.
-        is_embeddings = api_config.type == APIType.Embeddings
+        is_embeddings = api_config.type in (APIType.Embeddings, APIType.CohereEmbed)
         is_rerank = api_config.type == APIType.Rerank
         is_scoring = api_config.type == APIType.VLLMGenerativeScoring
         is_pooling = api_config.type == APIType.Pooling
@@ -137,6 +138,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.CohereEmbed,
         ]
 
     def is_io_distribution_supported(self) -> bool:
@@ -261,12 +263,14 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             prompt_text = self._generate_exact_length_text(length)
             self._log_progress()
             return PoolingAPIData(input=prompt_text)
-        elif self.api_config.type == APIType.Embeddings:
+        elif self.api_config.type in (APIType.Embeddings, APIType.CohereEmbed):
             batch_count = max(1, len(self.input_lengths) // self.embeddings_batch_size)
             start = (n % batch_count) * self.embeddings_batch_size
             lengths = self.input_lengths[start : start + self.embeddings_batch_size]
             texts = [self._generate_exact_length_text(length) for length in lengths]
             self._log_progress()
+            if self.api_config.type == APIType.CohereEmbed:
+                return CohereEmbedAPIData.from_texts(texts, self.api_config.embeddings)
             return EmbeddingsAPIData.from_texts(texts, self.api_config.embeddings)
         elif self.api_config.type == APIType.Rerank:
             inputs_per_request = self.rerank_document_count + 1

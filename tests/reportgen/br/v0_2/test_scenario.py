@@ -161,6 +161,7 @@ def test_a_zero_rate_stage_reports_no_rate(load_type: str) -> None:
     ("api", "expected"),
     [
         ({"type": "embeddings", "embeddings": {"batch_size": 4}}, {"distribution": "other", "value": 200.0}),
+        ({"type": "cohere_embed", "embeddings": {"batch_size": 4}}, {"distribution": "other", "value": 200.0}),
         ({"type": "rerank"}, {"distribution": "other", "value": 200.0}),
         ({"type": "embeddings", "embeddings": {"batch_size": 1}}, {"distribution": "fixed", "value": 64}),
         (
@@ -168,7 +169,13 @@ def test_a_zero_rate_stage_reports_no_rate(load_type: str) -> None:
             {"distribution": "other", "value": 200.0},
         ),
     ],
-    ids=["embeddings batch of 4", "rerank", "embeddings batch of 1", "generative scoring query and 1 item"],
+    ids=[
+        "embeddings batch of 4",
+        "cohere embed batch of 4",
+        "rerank",
+        "embeddings batch of 1",
+        "generative scoring query and 1 item",
+    ],
 )
 def test_a_request_of_several_inputs_reports_the_sent_input_length(api: Dict[str, object], expected: object) -> None:
     data = {"type": "synthetic", "input_distribution": {"type": "fixed", "mean": 64}}

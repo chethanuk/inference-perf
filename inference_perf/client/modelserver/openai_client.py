@@ -792,6 +792,8 @@ class openAIModelServerClientSession(ModelServerClientSession):
             operation_name = "responses"
         elif self.client.api_config.type == APIType.Embeddings:
             operation_name = "embeddings"
+        elif self.client.api_config.type == APIType.CohereEmbed:
+            operation_name = "embed"
         elif self.client.api_config.type == APIType.Rerank:
             operation_name = "rerank"
         elif self.client.api_config.type == APIType.AudioTranscription:
@@ -1018,6 +1020,22 @@ class openAIModelServerClientSession(ModelServerClientSession):
                         f"Retrying request after {type(caught_exception).__name__} (attempt {attempt + 2}/{max_attempts})."
                     )
                     continue
+
+                # A Cohere embed reply repeats the texts and carries the vectors, and an error can quote either, so
+                # none of it reaches the report, the span or the log. Only an exception whose text cannot come from
+                # the reply keeps that text.
+                if self.client.api_config.type == APIType.CohereEmbed:
+                    response_content = ""
+                    if (
+                        error is not None
+                        and not cancelled
+                        and not isinstance(
+                            caught_exception, (InvalidResponseError, aiohttp.ClientConnectorError, asyncio.TimeoutError)
+                        )
+                    ):
+                        error = ErrorResponseInfo(error_type=error.error_type, error_msg="the server did not return a result")
+                        if caught_exception is not None:
+                            caught_exception = Exception(f"{error.error_type}: {error.error_msg}")
 
                 # Deferred to here so a fault that is about to be retried does not log an
                 # ERROR with a stack trace: only a fault we are giving up on is an error.
