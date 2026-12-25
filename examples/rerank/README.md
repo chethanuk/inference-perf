@@ -33,6 +33,7 @@ api:
     route: /v1/rerank         # Optional; vLLM also serves /rerank and /v2/rerank
     query_field: query        # Optional; request field name for the query
     documents_field: documents # Optional; request field name for the documents list
+    text_objects: false       # Optional; send the query and each document as {"text": ...}
     top_n: 5                  # Optional; ask the server to return only the top N results
 ```
 
@@ -40,6 +41,10 @@ api:
 single wire format: vLLM, Cohere and Jina all use slightly different request
 shapes. `/v1/rerank` with `query`/`documents` fields is vLLM's default; point
 `route` and the field names at a different server's shape as needed.
+
+NVIDIA NIM's reranking endpoint wants the query and each passage in a
+`{"text": ...}` object. Set `route: /v1/ranking`, `documents_field: passages`
+and `text_objects: true`, and leave `top_n` unset.
 
 With the `synthetic` data generator, `input_distribution` sets the length of
 the query and of each document; each request carries one query plus

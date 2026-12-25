@@ -32,6 +32,7 @@ These command line flags are automatically generated from the CLI parser. The gl
 | `--api.rerank.route` | str | Request path for the rerank endpoint. |
 | `--api.rerank.query_field` | str | Request field name carrying the query text. |
 | `--api.rerank.documents_field` | str | Request field name carrying the list of candidate documents. |
+| `--api.rerank.text_objects` | boolean | Send the query and each document as a {"text": ...} object instead of a bare string. |
 | `--api.rerank.top_n` | int | Optional top_n sent to the server to limit the number of results returned. 0 means all results. |
 | `--api.vllm_generative_scoring.item_count` | int | Number of items scored against the query in each request. |
 | `--api.vllm_generative_scoring.label_token_ids` | JSON | Token ids whose next-token probabilities score each item; the score is the first one's. vLLM requires at least one. |

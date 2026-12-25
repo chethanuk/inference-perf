@@ -28,6 +28,7 @@ class RerankAPIData(InferenceAPIData):
     route: str = "/v1/rerank"
     query_field: str = "query"
     documents_field: str = "documents"
+    text_objects: bool = False
     top_n: Optional[int] = None
 
     @classmethod
@@ -42,6 +43,7 @@ class RerankAPIData(InferenceAPIData):
             route=options.route,
             query_field=options.query_field,
             documents_field=options.documents_field,
+            text_objects=options.text_objects,
             top_n=options.top_n,
         )
 
@@ -72,8 +74,8 @@ class RerankAPIData(InferenceAPIData):
         # request generates nothing, so they are not sent.
         return {
             "model": effective_model_name,
-            self.query_field: self.query,
-            self.documents_field: self.documents,
+            self.query_field: {"text": self.query} if self.text_objects else self.query,
+            self.documents_field: [{"text": d} for d in self.documents] if self.text_objects else self.documents,
             **({"top_n": self.top_n} if self.top_n is not None else {}),
         }
 
