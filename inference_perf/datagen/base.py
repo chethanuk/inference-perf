@@ -35,7 +35,7 @@ class BaseGenerator(ABC):
         """
         # Validate API type
         if api_config.type not in self.get_supported_apis():
-            raise Exception(f"Unsupported API type {api_config}")
+            raise Exception(f"Unsupported API type {api_config.type.value}")
 
         self.api_config = api_config
         self.tokenizer = tokenizer

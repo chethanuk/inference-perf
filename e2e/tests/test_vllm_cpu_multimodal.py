@@ -101,8 +101,8 @@ class Case:
 
 # Walks the parsed config and returns which modalities its payload carries:
 # every key of every "multimodal" block (the synthetic and shared_prefix
-# generators), plus "image" for the visionarena dataset. {"data": {"type":
-# "synthetic", "multimodal": {"image": ..., "video": ...}}} -> {"image",
+# generators), plus "image" for the visionarena and mmmu datasets. {"data":
+# {"type": "synthetic", "multimodal": {"image": ..., "video": ...}}} -> {"image",
 # "video"}; a text-only shared_prefix config -> set().
 def payload_modalities(config: Dict[str, Any]) -> Set[str]:
     found: Set[str] = set()
@@ -119,7 +119,7 @@ def payload_modalities(config: Dict[str, Any]) -> Set[str]:
                 walk(item)
 
     walk(config)
-    if config.get("data", {}).get("type") == "visionarena":
+    if config.get("data", {}).get("type") in ("visionarena", "mmmu"):
         found.add("image")
     return found
 

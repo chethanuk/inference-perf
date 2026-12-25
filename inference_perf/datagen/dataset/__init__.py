@@ -17,6 +17,7 @@ from .cnn_dailymail_datagen import CNNDailyMailDataGenerator
 from .hf_billsum_datagen import BillsumConversationsDataGenerator
 from .hf_sharegpt_datagen import HFShareGPTDataGenerator
 from .infinity_instruct_datagen import InfinityInstructDataGenerator
+from .mmmu_datagen import MMMUDataGenerator
 from .visionarena_datagen import VisionArenaDataGenerator
 
 __all__ = [
@@ -24,5 +25,6 @@ __all__ = [
     "BillsumConversationsDataGenerator",
     "HFShareGPTDataGenerator",
     "InfinityInstructDataGenerator",
+    "MMMUDataGenerator",
     "VisionArenaDataGenerator",
 ]

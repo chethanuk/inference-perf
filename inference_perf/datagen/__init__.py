@@ -17,6 +17,7 @@ from .dataset import (
     CNNDailyMailDataGenerator,
     HFShareGPTDataGenerator,
     InfinityInstructDataGenerator,
+    MMMUDataGenerator,
     VisionArenaDataGenerator,
 )
 from .replay import (
@@ -55,5 +56,6 @@ __all__ = [
     "WekaTraceReplayDataGenerator",
     "ConversationReplayDataGenerator",
     "MultimodalDataGenerator",
+    "MMMUDataGenerator",
     "VisionArenaDataGenerator",
 ]

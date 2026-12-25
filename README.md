@@ -36,7 +36,7 @@ See [docs/design.md](./docs/design.md) for a detailed walkthrough of each compon
 - **Observability & Visualization**: Built-in Prometheus runtime `/metrics` exposition, OpenTelemetry (OTLP) GenAI tracing, multi-run comparison charts, and request label slicing (`--analyze-group-by-labels`). See [analysis.md](./docs/analysis.md).
 
 ### 🧠 Smart Data Generation
-- **Real-world Datasets**: Support for ShareGPT, CNN DailyMail, Infinity Instruct, Billsum, and the VisionArena image dataset.
+- **Real-world Datasets**: Support for ShareGPT, CNN DailyMail, Infinity Instruct, Billsum, and the VisionArena and MMMU image datasets.
 - **Synthetic & Random**: Configure exact input/output distributions or SymPy expressions, chat templates, and shared-prefix / multi-turn chat workloads.
 - **Multimodal**: Synthetic image, video, and audio payloads with per-modality reporting. Resolutions/profiles/durations are passed through as-is; pick values within your model's accepted range. See [docs/config.md](docs/config.md#multimodal-data-generation).
 - **Agentic & Trace Replay**: Replay causal DAG sessions with live output substitution from OTel, Weka, and TraceLab traces (Local, HF Hub, S3, zstd), procedural `synthetic_agentic` workflows, and multi-turn `conversation_replay`.

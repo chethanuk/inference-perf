@@ -39,7 +39,7 @@ These command line flags are automatically generated from the CLI parser. The gl
 | `--api.clean_tool_schemas` | boolean | Rewrite tool parameter schemas into the subset strict servers accept (e.g. vLLM with xgrammar): drop keys such as 'default' and 'title', collapse anyOf/oneOf, coerce object-valued additionalProperties to false. Changes the prompt; use only when the server rejects the recorded schemas. |
 | `--api.return_token_ids` | boolean | Ask the server for the token ids of each streamed chunk (vLLM 'return_token_ids') and build the token timeline from them instead of re-tokenizing the text. Makes the client/server token count check exact, tool turns included. Streaming chat and completion only. A server that does not know the field may reject the request. |
 | `--api.session_token_header_key` | str | Response header carrying a server-assigned session token, replayed as a request header on later requests of the same session to keep router session affinity. |
-| `--data.type` | Enum (mock, shareGPT, synthetic, random, shared_prefix, cnn_dailymail, infinity_instruct, billsum_conversations, otel_trace_replay, weka_trace_replay, tracelab_trace_replay, conversation_replay, visionarena, synthetic_agentic) | Dataset or generator used to produce prompts. |
+| `--data.type` | Enum (mock, shareGPT, synthetic, random, shared_prefix, cnn_dailymail, infinity_instruct, billsum_conversations, otel_trace_replay, weka_trace_replay, tracelab_trace_replay, conversation_replay, visionarena, mmmu, synthetic_agentic) | Dataset or generator used to produce prompts. |
 | `--data.path` | str | Path to a local dataset: a .json file or a directory of .json files. Only used by the 'shareGPT', 'cnn_dailymail', 'billsum_conversations' and 'infinity_instruct' types. Required for 'billsum_conversations' and 'infinity_instruct'. |
 | `--data.load_timeout` | float | Deadline in seconds for Hub dataset initialization, including startup row reads. Does not bound later streaming iteration. Null disables the deadline. |
 | `--data.corpus_file_path` | str | Path to a text file to use as the prompt tokenization corpus instead of the default hardcoded sonnet |
@@ -382,6 +382,20 @@ Security: Filter expressions use eval() and should only contain trusted input. |
 | `--data.visionarena.insertion_point.type` | Enum (normal, skew_normal, lognormal, uniform, poisson, fixed) | Shape of the distribution to sample values from. |
 | `--data.visionarena.insertion_point.variance` | float | Variance of the distribution. Exclusive with 'std_dev'. |
 | `--data.visionarena.insertion_point.skew` | float | Skewness of the distribution. Only used when type is 'skew_normal'. |
+| `--data.mmmu.hf_dataset_name` | str | HuggingFace dataset identifier, or the path of a local copy with the same layout (start a relative path with './'). |
+| `--data.mmmu.hf_split` | str | Split to stream. |
+| `--data.mmmu.subjects` | JSON | MMMU subjects to load, such as 'Art' or 'Clinical_Medicine'. Default: all 30. |
+| `--data.mmmu.num_rows` | int | Number of usable rows to stream into the in-memory request pool at startup, spread over the subjects. Caps memory use; the benchmark cycles through this pool. |
+| `--data.mmmu.max_images_per_request` | int | Skip rows with more images than this. Images are never dropped from a row, because the question refers to them. |
+| `--data.mmmu.insertion_point` | string | Placement of the image blocks within the prompt text. Float (0=start, 1=end), a Distribution to sample per request, or an expression string like 'Beta(2, 5)'. Within [0, 1]. |
+| `--data.mmmu.insertion_point.min` | int | Smallest value the distribution can produce; samples below are clamped. |
+| `--data.mmmu.insertion_point.max` | int | Largest value the distribution can produce; samples above are clamped. |
+| `--data.mmmu.insertion_point.mean` | float | Mean of the distribution. |
+| `--data.mmmu.insertion_point.std_dev` | float | Standard deviation of the distribution. Exclusive with 'variance'. |
+| `--data.mmmu.insertion_point.total_count` | int | Total number of values to sample from the distribution. |
+| `--data.mmmu.insertion_point.type` | Enum (normal, skew_normal, lognormal, uniform, poisson, fixed) | Shape of the distribution to sample values from. |
+| `--data.mmmu.insertion_point.variance` | float | Variance of the distribution. Exclusive with 'std_dev'. |
+| `--data.mmmu.insertion_point.skew` | float | Skewness of the distribution. Only used when type is 'skew_normal'. |
 | `--data.synthetic_agentic.use_static_model` | boolean | Use a single static model for all requests |
 | `--data.synthetic_agentic.static_model_name` | str | Static model name (required if use_static_model=True) |
 | `--data.synthetic_agentic.model_mapping` | JSON | Map recorded model names to target models |

@@ -23,37 +23,24 @@ hot request path cycles through it deterministically.
 
 from __future__ import annotations
 
-import io
 import logging
-from typing import Any, Generator, List, Optional, Tuple
+from typing import Any, Generator, List, Optional
 
 import numpy as np
 from datasets import load_dataset
-from PIL import Image as PILImage
 
 from inference_perf.apis.base import InferenceAPIData, LazyLoadInferenceAPIData
 from inference_perf.apis.chat import ChatCompletionAPIData, ChatMessage
 from inference_perf.config import APIConfig, APIType, DataConfig, VisionArenaConfig
-from inference_perf.payloads import ImageRepresentation, MultimodalSpec, PreEncodedImageSpec
+from inference_perf.payloads import MultimodalSpec, PreEncodedImageSpec
 from inference_perf.utils.custom_tokenizer import CustomTokenizer
 from inference_perf.utils.dataset import load_dataset_with_deadline
 
 from ..base import DataGenerator, LazyLoadDataMixin
 from ..multimodal_sampling import sample_insertion_point
+from .encoded_image import ProcessedImage, process_image
 
 logger = logging.getLogger(__name__)
-
-# A processed image ready to attach: (encoded_bytes, width, height, representation).
-ProcessedImage = Tuple[bytes, int, int, ImageRepresentation]
-
-# PIL format name -> wire representation, for verbatim passthrough of encoded
-# source bytes. Encoded images in any other format are skipped rather than
-# silently re-encoded; extend this map (and ImageRepresentation) to add support.
-_WIRE_FORMATS = {
-    "JPEG": ImageRepresentation.JPEG,
-    "PNG": ImageRepresentation.PNG,
-    "WEBP": ImageRepresentation.WEBP,
-}
 
 
 class VisionArenaDataGenerator(DataGenerator, LazyLoadDataMixin):
@@ -151,7 +138,7 @@ class VisionArenaDataGenerator(DataGenerator, LazyLoadDataMixin):
             return None
         images: List[ProcessedImage] = []
         for img in raw_images[: self.va_config.max_images_per_request]:
-            processed = self._process_image(img)
+            processed = process_image(img)
             if processed is not None:
                 images.append(processed)
         if not images:
@@ -177,45 +164,3 @@ class VisionArenaDataGenerator(DataGenerator, LazyLoadDataMixin):
                     if isinstance(content, str) and content.strip():
                         return content
         return None
-
-    def _process_image(self, img: Any) -> Optional[ProcessedImage]:
-        """Normalize one dataset image into (bytes, width, height, representation).
-
-        Handles both the undecoded HuggingFace Image form (``{"bytes": ...}``)
-        and an already-decoded PIL image. Encoded JPEG/PNG/WEBP bytes pass
-        through verbatim (the wire accepts all three), so the request carries
-        the real dataset payload at its native resolution. Encoded bytes in any
-        other format are skipped (return ``None``) rather than silently
-        re-encoded -- add formats to ``_WIRE_FORMATS`` explicitly as needed. An
-        already-decoded PIL image has no encoded bytes, so it is encoded once to
-        PNG. Per-model resizing is left to the model server, not done here.
-        """
-        pil: Optional[PILImage.Image] = None
-        raw: Optional[bytes] = None
-        if isinstance(img, dict) and isinstance(img.get("bytes"), (bytes, bytearray)):
-            raw = bytes(img["bytes"])
-            try:
-                pil = PILImage.open(io.BytesIO(raw))
-                pil.load()
-            except Exception:
-                return None
-        elif isinstance(img, PILImage.Image):
-            pil = img
-        else:
-            return None
-
-        if raw is not None:
-            # Encoded source bytes: forward verbatim if the wire supports the
-            # format, otherwise skip rather than silently re-encode it.
-            representation = _WIRE_FORMATS.get((pil.format or "").upper())
-            if representation is None:
-                return None
-        else:
-            # A decoded PIL image carries no encoded bytes, so it must be
-            # encoded once; PNG is lossless and universally wire-supported.
-            representation = ImageRepresentation.PNG
-            buf = io.BytesIO()
-            pil.save(buf, format="PNG")
-            raw = buf.getvalue()
-
-        return (raw, pil.width, pil.height, representation)

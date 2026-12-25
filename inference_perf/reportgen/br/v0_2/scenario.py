@@ -74,6 +74,7 @@ _SOURCES = {
     DataGenType.WekaTraceReplay: LoadSource.SAMPLED,
     DataGenType.TraceLabTraceReplay: LoadSource.SAMPLED,
     DataGenType.VisionArena: LoadSource.SAMPLED,
+    DataGenType.MMMU: LoadSource.SAMPLED,
     DataGenType.SyntheticAgentic: LoadSource.SAMPLED,
 }
 

@@ -180,7 +180,7 @@ def test_a_request_of_several_inputs_reports_the_sent_input_length(api: Dict[str
 # "sampled", and the fixed mock prompts are "unknown".
 @pytest.mark.parametrize(
     ("data_type", "source"),
-    [("shared_prefix", "random"), ("shareGPT", "sampled"), ("synthetic", "sampled"), ("mock", "unknown")],
+    [("shared_prefix", "random"), ("shareGPT", "sampled"), ("mmmu", "sampled"), ("synthetic", "sampled"), ("mock", "unknown")],
 )
 def test_the_source_follows_the_data_type(data_type: str, source: str) -> None:
     assert _standardized({"data": {"type": data_type}})["source"] == source

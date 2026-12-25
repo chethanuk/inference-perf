@@ -27,9 +27,13 @@ require GPU hardware.
 If `llm-d-inference-sim` is not on PATH these tests skip automatically.
 """
 
+import io
+from pathlib import Path
 from typing import Any, Dict
 
 import pytest
+from datasets import Dataset, Features, Image, Value
+from PIL import Image as PILImage
 
 from utils.benchmark import run_benchmark_minimal
 from utils.llm_d_inference_sim import LLMDInferenceSimRunner
@@ -205,3 +209,49 @@ async def test_multimodal_synthetic_against_sim(case_id: str, multimodal: Dict[s
             for br_field, native_field in fields.items():
                 expected = stage_successes[modality][native_field]["mean"]
                 assert media[br_field]["mean"] == pytest.approx(expected)
+
+
+# A local MMMU copy with one 2-image question in "Art" -> every request succeeds and the report counts 2 images each.
+@pytest.mark.asyncio
+@pytest.mark.skipif(not LLMDInferenceSimRunner.is_available(), reason="local environment missing llm-d-inference-sim")
+async def test_mmmu_local_copy_against_sim(tmp_path: Path) -> None:
+    images = []
+    for size in ((64, 32), (32, 32)):
+        buf = io.BytesIO()
+        PILImage.new("RGB", size, (200, 30, 30)).save(buf, format="PNG")
+        images.append({"bytes": buf.getvalue(), "path": None})
+    columns = {
+        "id": ["q1"],
+        "question": ["Which is wider, <image 1> or <image 2>?"],
+        "options": ["['<image 1>', '<image 2>']"],
+    }
+    columns |= {f"image_{i}": [images[i - 1] if i <= len(images) else None] for i in range(1, 8)}
+    features = Features({name: Image() if name.startswith("image_") else Value("string") for name in columns})
+    Dataset.from_dict(columns, features=features).to_parquet(tmp_path / "Art" / "validation-00000-of-00001.parquet")
+    (tmp_path / "README.md").write_text(
+        "---\nconfigs:\n- config_name: Art\n  data_files:\n  - split: validation\n    path: Art/validation-*\n---\n"
+    )
+
+    async with LLMDInferenceSimRunner(TEST_MODEL_NAME, port=get_free_port()) as sim:
+        result = await run_benchmark_minimal(
+            {
+                "data": {"type": "mmmu", "mmmu": {"hf_dataset_name": str(tmp_path), "subjects": ["Art"]}},
+                "load": {"type": "constant", "stages": [{"rate": 2, "duration": 5}], "num_workers": 1},
+                "api": {"type": "chat", "streaming": True},
+                "server": {
+                    "type": "vllm",
+                    "model_name": TEST_MODEL_NAME,
+                    "base_url": f"http://{sim.host}:{sim.port}",
+                    "ignore_eos": True,
+                },
+                "tokenizer": {"pretrained_model_name_or_path": str(extract_tarball(TEST_MODEL_TARBALL))},
+                "report": {"request_lifecycle": {"summary": True}},
+            }
+        )
+
+    assert result.success, f"Benchmark failed:\n{result.stdout}"
+    assert result.reports
+    summary = result.reports["summary_lifecycle_metrics.json"]
+    assert summary["successes"]["count"] == 10
+    assert summary["failures"]["count"] == 0
+    assert summary["successes"]["image"]["count"]["mean"] == 2

@@ -26,6 +26,7 @@ from inference_perf.config.datagen.replay import (
     WekaTraceReplayConfig,
     TraceConfig,
 )
+from inference_perf.config.datagen.mmmu import MMMUConfig
 from inference_perf.config.datagen.visionarena import VisionArenaConfig
 
 
@@ -43,6 +44,7 @@ class DataGenType(Enum):
     TraceLabTraceReplay = "tracelab_trace_replay"
     ConversationReplay = "conversation_replay"
     VisionArena = "visionarena"
+    MMMU = "mmmu"
     SyntheticAgentic = "synthetic_agentic"
 
 
@@ -204,6 +206,8 @@ class DataConfig(StrictBaseModel):
     visionarena: Optional[VisionArenaConfig] = Field(
         default=None, description="VisionArena-Chat dataset settings. Only used by the 'visionarena' type."
     )
+
+    mmmu: Optional[MMMUConfig] = Field(default=None, description="MMMU dataset settings. Only used by the 'mmmu' type.")
 
     synthetic_agentic: Optional[SyntheticAgenticConfig] = Field(
         default=None, description="Synthetic agentic sessions settings. Only used by the 'synthetic_agentic' type."

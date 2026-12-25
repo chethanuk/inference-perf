@@ -122,7 +122,7 @@ Configures the test data generation methodology:
 
 ```yaml
 data:
-  type: mock|shareGPT|synthetic|random|shared_prefix|cnn_dailymail|billsum_conversations|infinity_instruct|otel_trace_replay|visionarena # Data generation type
+  type: mock|shareGPT|synthetic|random|shared_prefix|cnn_dailymail|billsum_conversations|infinity_instruct|otel_trace_replay|visionarena|mmmu # Data generation type
   path: ./data/shareGPT/ShareGPT_V3_unfiltered_cleaned_split.json # Local dataset: a .json file or a directory of .json files. Optional for shareGPT and cnn_dailymail, required for billsum_conversations and infinity_instruct
   load_timeout: 300.0                                  # Dataset loading deadline (seconds); null disables
   input_distribution:                                 # For synthetic/random types
@@ -175,9 +175,10 @@ stages. Parsed turns remain JSON objects, allowing Chat and Anthropic Messages
 to consume the default dataset as well as Completion.
 
 `data.load_timeout` bounds Hub dataset initialization for ShareGPT, CNN/DailyMail,
-VisionArena, and OTel trace replay (300 seconds by default). For ShareGPT and
+VisionArena, MMMU, and OTel trace replay (300 seconds by default). For ShareGPT and
 CNN/DailyMail, this includes loading and reading the first row, when streaming
-downloads begin. For VisionArena, it includes building the entire startup row pool.
+downloads begin. For VisionArena and MMMU, it includes building the entire startup row pool.
+MMMU opens one stream per subject, so raise it when all 30 subjects load over a slow link.
 For OTel, it bounds the non-streaming `load_dataset()` call. Later streaming
 iteration and local JSON streaming loaders have no deadline.
 

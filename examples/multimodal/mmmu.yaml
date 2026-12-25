@@ -1,0 +1,50 @@
+# Real-dataset image benchmark: college-exam questions with their figures from the
+# public MMMU/MMMU dataset. A request carries the question, its answer choices
+# and all of its images. Answers are not scored; this measures serving speed.
+# No HuggingFace token is required (the dataset is public). Swap
+# server.model_name for a VLM that accepts several images per request, and check
+# its limit (for vLLM, --limit-mm-per-prompt).
+
+api:
+  type: chat
+  streaming: true
+
+server:
+  type: vllm
+  model_name: Qwen/Qwen3-VL-8B-Instruct
+  base_url: http://localhost:8000
+
+tokenizer:
+  pretrained_model_name_or_path: Qwen/Qwen3-VL-8B-Instruct
+
+data:
+  type: mmmu
+  mmmu:
+    # Subjects to load. Leave this out to load all 30, which takes longer to
+    # start; raise data.load_timeout (300 seconds by default) on a slow link.
+    subjects:
+      - Art
+      - Biology
+      - Electronics
+      - Math
+    # Stream this many usable rows into an in-memory pool at startup, spread
+    # over the subjects, then cycle through them. The validation split has 30
+    # rows per subject.
+    num_rows: 100
+    # Rows with more images are skipped. Lower this to fit the model's limit.
+    max_images_per_request: 7
+    # Place the images at the start of the prompt (0.0). Use 1.0 for suffix
+    # placement, or a Distribution to vary placement per request.
+    insertion_point: 0.0
+
+load:
+  type: constant
+  stages:
+    - rate: 1.0
+      duration: 60
+  num_workers: 1
+
+report:
+  request_lifecycle:
+    summary: true
+    per_stage: true

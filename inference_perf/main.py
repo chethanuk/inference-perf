@@ -58,6 +58,7 @@ from inference_perf.datagen import (
     TraceLabTraceReplayDataGenerator,
     SyntheticAgenticDataGenerator,
     ConversationReplayDataGenerator,
+    MMMUDataGenerator,
     VisionArenaDataGenerator,
 )
 from inference_perf.client.modelserver import (
@@ -520,6 +521,9 @@ def main_cli() -> None:
         if config.data.type == DataGenType.VisionArena and config.data.visionarena is None:
             raise Exception(f"{config.data.type.value} data generator requires 'visionarena' to be configured")
 
+        if config.data.type == DataGenType.MMMU and config.data.mmmu is None:
+            raise Exception(f"{config.data.type.value} data generator requires 'mmmu' to be configured")
+
         if config.data.type == DataGenType.ShareGPT:
             datagen = HFShareGPTDataGenerator(config.api, config.data, tokenizer)
         elif config.data.type == DataGenType.CNNDailyMail:
@@ -547,6 +551,8 @@ def main_cli() -> None:
             datagen = BillsumConversationsDataGenerator(config.api, config.data, tokenizer)
         elif config.data.type == DataGenType.VisionArena:
             datagen = VisionArenaDataGenerator(config.api, config.data, tokenizer)
+        elif config.data.type == DataGenType.MMMU:
+            datagen = MMMUDataGenerator(config.api, config.data, tokenizer)
         elif config.data.type == DataGenType.OTelTraceReplay:
             datagen = OTelTraceReplayDataGenerator(
                 config.api, config.data, tokenizer, mp_manager, config.load.base_seed, num_workers=config.load.num_workers
