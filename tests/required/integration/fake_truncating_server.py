@@ -29,6 +29,7 @@ is the failure (an in-band error frame, or nothing at all).
 """
 
 import asyncio
+from http import HTTPStatus
 from types import TracebackType
 from typing import List, Optional, Type
 
@@ -43,6 +44,7 @@ class TruncatingSSEServer:
 
     ``body`` replaces the SSE framing with a verbatim body (a unary JSON
     response, say) and ``content_type`` labels it; ``events`` is ignored then.
+    ``status`` replaces the 200.
     """
 
     def __init__(
@@ -52,6 +54,7 @@ class TruncatingSSEServer:
         *,
         body: Optional[str] = None,
         content_type: str = "text/event-stream",
+        status: int = 200,
     ) -> None:
         self.events = events
         # How far the declared Content-Length overshoots what we actually
@@ -60,6 +63,7 @@ class TruncatingSSEServer:
         self.missing_bytes = missing_bytes
         self.body = body
         self.content_type = content_type
+        self.status = status
         self.sent_body = ""
         self._server: Optional[asyncio.AbstractServer] = None
         self.port = 0
@@ -102,7 +106,7 @@ class TruncatingSSEServer:
         body = self.body if self.body is not None else "".join(f"data: {event}\n\n" for event in self.events)
         encoded = body.encode()
         headers = (
-            "HTTP/1.1 200 OK\r\n"
+            f"HTTP/1.1 {self.status} {HTTPStatus(self.status).phrase}\r\n"
             f"Content-Type: {self.content_type}\r\n"
             # The lie (when missing_bytes > 0): promise more than we are going to send.
             f"Content-Length: {len(encoded) + self.missing_bytes}\r\n"

@@ -199,6 +199,7 @@ BACKEND = Backend(
         APIType.SGLangGenerate,
         APIType.AudioTranscription,
         APIType.AudioTranslation,
+        APIType.ImageGeneration,
     ],
     expected_metric_filters=[f"model_name='{MODEL}'"],
     queue_metric_name="sglang:num_queue_reqs",

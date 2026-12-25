@@ -72,6 +72,7 @@ class SGlangModelServerClient(openAIModelServerClient):
             APIType.SGLangGenerate,
             APIType.AudioTranscription,
             APIType.AudioTranslation,
+            APIType.ImageGeneration,
         ]
 
     def get_prometheus_metric_metadata(self) -> OpenAIMetrics:

@@ -20,6 +20,7 @@ from inference_perf.apis import (
     VLLMGenerativeScoringAPIData,
     OllamaChatAPIData,
     OllamaGenerateAPIData,
+    ImageGenerationAPIData,
     PoolingAPIData,
     RerankAPIData,
     ResponsesAPIData,
@@ -144,6 +145,16 @@ def test_mock_datagen_pooling() -> None:
 
     assert isinstance(data, PoolingAPIData)
     assert data.input == "mock prompt 1"
+
+
+# api.type image_generation -> the first request asks for an image of "mock prompt 1".
+def test_mock_datagen_image_generation() -> None:
+    generator = MockDataGenerator(APIConfig(type=APIType.ImageGeneration), DataConfig(type=DataGenType.Mock), None)
+
+    data = next(generator.get_data())
+
+    assert isinstance(data, ImageGenerationAPIData)
+    assert data.prompt == "mock prompt 1"
 
 
 # api.type ollama_generate -> the first request is an /api/generate request with prompt "1 2 3 1".

@@ -494,8 +494,8 @@ def main_cli() -> None:
                     raise Exception(
                         f"{config.data.type.value} data generator requires 'input_distribution' to be configured if no trace config is provided"
                     )
-                # Embeddings, rerank, generative scoring and pooling requests generate no output, and audio endpoints
-                # take clip durations from data.multimodal.audio instead of token distributions.
+                # Embeddings, rerank, generative scoring, pooling and image requests generate no text output, and audio
+                # endpoints take clip durations from data.multimodal.audio instead of token distributions.
                 if config.data.output_distribution is None and config.api.type not in (
                     APIType.Embeddings,
                     APIType.Rerank,
@@ -503,6 +503,7 @@ def main_cli() -> None:
                     APIType.AudioTranslation,
                     APIType.VLLMGenerativeScoring,
                     APIType.Pooling,
+                    APIType.ImageGeneration,
                 ):
                     raise Exception(
                         f"{config.data.type.value} data generator requires 'output_distribution' to be configured if no trace config is provided"

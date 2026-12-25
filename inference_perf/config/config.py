@@ -293,6 +293,17 @@ class Config(StrictBaseModel):
         return self
 
     @model_validator(mode="after")
+    def validate_image_generation_lora(self) -> "Config":
+        """Reject a LoRA traffic split on /v1/images/generations, which would send every request to the base model.
+
+        SGLang picks an adapter with a lora field there, not the model field the split sets, and this
+        API does not send lora.
+        """
+        if self.api.type == APIType.ImageGeneration and self.load.lora_traffic_split:
+            raise ValueError("load.lora_traffic_split is not supported with api.type 'image_generation'")
+        return self
+
+    @model_validator(mode="after")
     def validate_batch_load(self) -> "Config":
         return _validate_batch_load(self)
 

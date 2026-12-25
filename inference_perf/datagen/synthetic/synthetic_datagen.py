@@ -30,6 +30,7 @@ from inference_perf.apis import (
     OllamaChatAPIData,
     OllamaGenerateAPIData,
     PoolingAPIData,
+    ImageGenerationAPIData,
     RerankAPIData,
     ResponsesAPIData,
     SGLangGenerateAPIData,
@@ -65,14 +66,15 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
         # hold expression strings.
         input_spec = config.input_distribution
         output_spec = config.output_distribution
-        # Embeddings, rerank, generative scoring and pooling requests generate no output, so they take no output lengths.
+        # Embeddings, rerank, generative scoring, pooling and image requests generate no text, so they take no output lengths.
         is_embeddings = api_config.type == APIType.Embeddings
         is_rerank = api_config.type == APIType.Rerank
         is_scoring = api_config.type == APIType.VLLMGenerativeScoring
         is_pooling = api_config.type == APIType.Pooling
+        is_image = api_config.type == APIType.ImageGeneration
         if (
             input_spec is None
-            or (output_spec is None and not (is_embeddings or is_rerank or is_scoring or is_pooling))
+            or (output_spec is None and not (is_embeddings or is_rerank or is_scoring or is_pooling or is_image))
             or self.tokenizer is None
         ):
             raise ValueError("IODistribution and tokenizer are required for SyntheticDataGenerator")
@@ -137,6 +139,7 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             APIType.VLLMGenerativeScoring,
             APIType.TGIGenerate,
             APIType.Pooling,
+            APIType.ImageGeneration,
         ]
 
     def is_io_distribution_supported(self) -> bool:
@@ -261,6 +264,11 @@ class SyntheticDataGenerator(DataGenerator, LazyLoadDataMixin):
             prompt_text = self._generate_exact_length_text(length)
             self._log_progress()
             return PoolingAPIData(input=prompt_text)
+        elif self.api_config.type == APIType.ImageGeneration:
+            length = self.input_lengths[n % len(self.input_lengths)]
+            prompt_text = self._generate_exact_length_text(length)
+            self._log_progress()
+            return ImageGenerationAPIData(prompt=prompt_text)
         elif self.api_config.type == APIType.Embeddings:
             batch_count = max(1, len(self.input_lengths) // self.embeddings_batch_size)
             start = (n % batch_count) * self.embeddings_batch_size

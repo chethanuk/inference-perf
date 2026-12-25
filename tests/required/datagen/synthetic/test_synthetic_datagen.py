@@ -26,6 +26,7 @@ from inference_perf.apis import (
     LazyLoadInferenceAPIData,
     OllamaChatAPIData,
     OllamaGenerateAPIData,
+    ImageGenerationAPIData,
     PoolingAPIData,
     RerankAPIData,
     ResponsesAPIData,
@@ -301,6 +302,22 @@ def test_synthetic_datagen_pooling_without_output_distribution() -> None:
 
     assert isinstance(data, PoolingAPIData)
     assert tokenizer.count_tokens(data.input) == 15
+
+
+# api.type image_generation with fixed 15-token inputs and no output_distribution -> accepted, as no text is
+# generated; each request carries one 15-token prompt.
+def test_synthetic_datagen_image_generation_without_output_distribution() -> None:
+    data_config = DataConfig(
+        type=DataGenType.Synthetic,
+        input_distribution=Distribution(type=DistributionType.FIXED, min=10, max=20, mean=15, std_dev=2, total_count=3),
+    )
+    tokenizer = DummyCustomTokenizer()
+    generator = SyntheticDataGenerator(APIConfig(type=APIType.ImageGeneration), data_config, tokenizer)
+
+    data = generator.load_lazy_data(LazyLoadInferenceAPIData(data_index=2))
+
+    assert isinstance(data, ImageGenerationAPIData)
+    assert tokenizer.count_tokens(data.prompt) == 15
 
 
 def test_synthetic_datagen_rerank_default_document_count() -> None:
